@@ -167,6 +167,22 @@ describe('aurora client module surface', () => {
     assert.equal(typeof api.createAuroraClient, 'function');
   });
 
+  test('the global surface forwards the Aux Pane keyboard remote into the live engine', async () => {
+    const { api, boot, engineInstances } = loadClient({ withEngine: true });
+    assert.equal(api.remoteControl('togglePlay'), false, 'nothing to drive before boot');
+    boot(BOOT_CONFIG);
+    await tick(20);
+    assert.equal(engineInstances.length, 1, 'the engine is mounted');
+    const seen = [];
+    engineInstances[0].togglePlayPause = () => seen.push('toggle');
+    engineInstances[0].seekBy = sec => seen.push(sec);
+    // window-bridge.mjs evaluates exactly `globalThis.__agyAuroraClient.remoteControl(action, seconds)`.
+    assert.equal(globalThis.__agyAuroraClient.remoteControl('togglePlay', 5), true);
+    assert.equal(globalThis.__agyAuroraClient.remoteControl('seekBackward', 30), true);
+    assert.deepEqual(seen, ['toggle', -30]);
+    api.dispose();
+  });
+
   test('the injected Studio UI attaches its own namespace', () => {
     loadClient({ withStudio: true });
     assert.equal(typeof globalThis.__agyWallpaperStudio.mount, 'function');

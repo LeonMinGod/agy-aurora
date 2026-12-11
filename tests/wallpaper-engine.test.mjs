@@ -247,13 +247,25 @@ function createDom() {
   };
 
   const dispatchTo = (scope, type, event) => fire(scope === 'win' ? win : doc, type, event);
+  // Trusted-event path in a real browser: ONE event object visits window then document
+  // listeners, with a microtask checkpoint after every listener callback.
+  const dispatchNative = async (type, event = {}) => {
+    const ev = { type, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...event };
+    for (const target of [win, doc]) {
+      for (const entry of [...(listeners.get(`${target.__uid}:${type}`) || [])]) {
+        entry.callback.call(target, ev);
+        await Promise.resolve();
+      }
+    }
+    return ev;
+  };
   const listenerCount = () => {
     let total = 0;
     for (const set of listeners.values()) total += set.length;
     return total;
   };
 
-  return { doc, win, body, head, documentElement, dispatchTo, listenerCount };
+  return { doc, win, body, head, documentElement, dispatchTo, dispatchNative, listenerCount };
 }
 
 async function loadEngine() {
@@ -621,6 +633,73 @@ describe('cinema HUD and in-place fullscreen', () => {
       assert.ok(video.volume > 0.5, '↑ raises the volume');
       d.dispatchTo('doc', 'keydown', { code: 'ArrowDown', key: 'ArrowDown', target: d.body });
       assert.ok(video.volume <= 0.6, '↓ lowers the volume');
+    } finally {
+      instance.dispose();
+    }
+  });
+
+  test('a real keypress reaching both window and document capture is handled once (Alt+V peek, Space)', async () => {
+    const { d, instance } = engineWithVideo();
+    // The engine listens on window AND document; handling one keypress twice turned every toggle into a no-op.
+    const nativeKey = event => d.dispatchNative('keydown', event);
+    try {
+      await instance.applyState({ enabled: true, items: [landscapeItem], activeId: landscapeItem.id, layoutMode: 'cover', muted: false });
+      const video = instance.getLiveVideos()[0].video;
+      video.duration = 600;
+      video.currentTime = 40;
+      video.paused = false;
+
+      await nativeKey({ code: 'KeyV', key: 'v', altKey: true, target: d.body });
+      assert.equal(d.documentElement.dataset.agyWpPeek, 'on', 'Alt+V turns peek on and leaves it on');
+
+      await nativeKey({ code: 'Space', key: ' ', target: d.body });
+      assert.equal(video.paused, true, 'Space pauses while peeking');
+      await nativeKey({ code: 'Space', key: ' ', target: d.body });
+      assert.equal(video.paused, false, 'Space resumes while peeking');
+
+      await nativeKey({ code: 'ArrowRight', key: 'ArrowRight', target: d.body });
+      assert.equal(video.currentTime, 45, '→ seeks exactly 5 s, not 10');
+    } finally {
+      instance.dispose();
+    }
+  });
+
+  test('HUD refreshes never rebuild the play / mute icons unless they actually change', async () => {
+    // Rewriting innerHTML detaches the <svg> under the pointer between mousedown and
+    // mouseup, and Chromium then drops the click: the play button needed several tries.
+    const { d, instance } = engineWithVideo();
+    try {
+      await instance.applyState({ enabled: true, items: [landscapeItem], activeId: landscapeItem.id, layoutMode: 'cover', muted: false });
+      const video = instance.getLiveVideos()[0].video;
+      video.duration = 600;
+      video.currentTime = 40;
+      video.paused = false;
+      video.muted = false;
+      assert.equal(instance.showCinemaHud(true), true);
+      const hud = d.body.children.find(c => c.id === 'agy-wallpaper-cinema-hud');
+      const find = (node, pred) => {
+        if (pred(node)) return node;
+        for (const child of node.children || []) { const hit = find(child, pred); if (hit) return hit; }
+        return null;
+      };
+      const writes = {};
+      for (const action of ['toggle-play', 'toggle-mute']) {
+        const btn = find(hud, n => n.getAttribute?.('data-action') === action);
+        let html = btn.innerHTML;
+        writes[action] = 0;
+        Object.defineProperty(btn, 'innerHTML', { get: () => html, set: v => { writes[action] += 1; html = v; } });
+      }
+
+      // Plain refreshes (seeking re-syncs the HUD every time) must leave the icons alone.
+      for (let i = 0; i < 5; i++) d.dispatchTo('doc', 'keydown', { code: 'ArrowRight', key: 'ArrowRight', target: d.body });
+      assert.equal(writes['toggle-play'], 0, 'the play icon is not rebuilt on refresh');
+      assert.equal(writes['toggle-mute'], 0, 'the mute icon is not rebuilt on refresh');
+
+      // A real state change swaps the icon exactly once.
+      d.dispatchTo('doc', 'keydown', { code: 'Space', key: ' ', target: d.body });
+      assert.equal(video.paused, true);
+      assert.equal(writes['toggle-play'], 1, 'pausing swaps the icon once');
+      assert.equal(find(hud, n => n.getAttribute?.('data-action') === 'toggle-play').dataset.icon, 'play');
     } finally {
       instance.dispose();
     }

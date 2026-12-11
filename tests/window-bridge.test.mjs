@@ -390,6 +390,35 @@ describe('startWindowBridge against a mock CDP endpoint', () => {
     }
   });
 
+  test('remoteControl / openStudio report the renderer verdict (no false "bridge not attached")', async () => {
+    let verdict = true;
+    const mock = await startMockCdp({
+      targets: [],
+      evaluate: expression => (/remoteControl|openStudio/.test(expression) ? verdict : undefined)
+    });
+    mock.setTargets([makeTarget({ webSocketDebuggerUrl: `ws://127.0.0.1:${mock.port}/devtools/page/target-1` })]);
+    const portFile = join(workspace, 'DevToolsActivePort-remote');
+    await writeFile(portFile, `${mock.port}\n/devtools/browser/mock\n`, 'utf8');
+    const bridge = startWindowBridge({
+      ...SILENT,
+      portFiles: [portFile],
+      getBootBundle: () => ({ source: 'globalThis.__agyMockEngine = 1;', hash: 'hash-r', config: {} }),
+      env: {},
+      retryMs: 200
+    });
+    try {
+      await mock.waitFor(() => bridge.getStatus().state === 'attached', { label: 'attach' });
+      assert.equal(await bridge.remoteControl('togglePlay', 5), true, 'an applied Space is reported as applied');
+      assert.equal(await bridge.openStudio(), true);
+      verdict = false;
+      assert.equal(await bridge.remoteControl('togglePlay', 5), false);
+      assert.equal(await bridge.openStudio(), false);
+    } finally {
+      bridge.stop();
+      await mock.close();
+    }
+  });
+
   test('a rotated browser port re-attaches through the retry backoff', async () => {
     const live = await startMockCdp({ targets: [] });
     live.setTargets([makeTarget({ webSocketDebuggerUrl: `ws://127.0.0.1:${live.port}/devtools/page/target-9` })]);
