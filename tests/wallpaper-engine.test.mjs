@@ -1,0 +1,736 @@
+// AGY Aurora — engine tests.
+// The engine is a classic browser script that attaches to `globalThis`, so these
+// tests build a minimal DOM stub, load the real file, and drive it.
+import { test, describe, before } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const ENGINE_PATH = join(ROOT, 'lib', 'wallpaper-engine.js');
+
+// --- minimal DOM ----------------------------------------------------------
+
+function makeClassList() {
+  const set = new Set();
+  return {
+    add: (...names) => names.forEach(n => n && set.add(n)),
+    remove: (...names) => names.forEach(n => set.delete(n)),
+    contains: n => set.has(n),
+    toggle: (n, force) => {
+      const on = force === undefined ? !set.has(n) : Boolean(force);
+      if (on) set.add(n); else set.delete(n);
+      return on;
+    },
+    get value() { return [...set].join(' '); },
+  };
+}
+
+function makeStyle() {
+  const props = new Map();
+  return {
+    setProperty: (k, v) => props.set(k, String(v)),
+    getPropertyValue: k => props.get(k) || '',
+    removeProperty: k => props.delete(k),
+    _props: props,
+  };
+}
+
+function createDom() {
+  const listeners = new Map();
+  let uid = 0;
+
+  const fire = (target, type, event = {}) => {
+    const key = `${target.__uid}:${type}`;
+    const set = listeners.get(key);
+    if (!set || !set.length) return false;
+    const ev = {
+      type,
+      target,
+      defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() {},
+      ...event,
+    };
+    for (const entry of [...set]) entry.callback.call(target, ev);
+    return true;
+  };
+
+  function makeElement(tag) {
+    const el = {
+      __uid: ++uid,
+      tagName: String(tag).toUpperCase(),
+      children: [],
+      parentNode: null,
+      style: makeStyle(),
+      dataset: {},
+      attributes: new Map(),
+      classList: makeClassList(),
+      id: '',
+      textContent: '',
+      alt: '',
+      type: '',
+      value: '',
+      isContentEditable: false,
+      hidden: false,
+      complete: true,
+      naturalWidth: 1920,
+      naturalHeight: 1080,
+      videoWidth: 1920,
+      videoHeight: 1080,
+      duration: 30,
+      currentTime: 0,
+      readyState: 4,
+      paused: true,
+      ended: false,
+      muted: true,
+      volume: 1,
+      playbackRate: 1,
+      loop: false,
+      playsInline: false,
+      preload: '',
+      crossOrigin: null,
+
+      appendChild(child) { child.parentNode = this; this.children.push(child); return child; },
+      prepend(child) { child.parentNode = this; this.children.unshift(child); return child; },
+      insertBefore(child, ref) {
+        child.parentNode = this;
+        const at = this.children.indexOf(ref);
+        if (at < 0) this.children.push(child); else this.children.splice(at, 0, child);
+        return child;
+      },
+      replaceChildren(...nodes) {
+        this.children.forEach(c => { c.parentNode = null; });
+        this.children = [];
+        nodes.forEach(n => this.appendChild(n));
+      },
+      removeChild(child) {
+        const at = this.children.indexOf(child);
+        if (at >= 0) this.children.splice(at, 1);
+        child.parentNode = null;
+        return child;
+      },
+      remove() { this.parentNode?.removeChild?.(this); },
+      setAttribute(name, value) { this.attributes.set(name, String(value)); },
+      getAttribute(name) {
+        if (name === 'class') return this.classList.value;
+        if (name === 'id') return this.id;
+        return this.attributes.has(name) ? this.attributes.get(name) : null;
+      },
+      hasAttribute(name) { return this.attributes.has(name); },
+      removeAttribute(name) {
+        this.attributes.delete(name);
+        if (name === 'src') this.src = '';
+      },
+      addEventListener(type, callback) {
+        const key = `${this.__uid}:${type}`;
+        if (!listeners.has(key)) listeners.set(key, []);
+        listeners.get(key).push({ callback });
+      },
+      removeEventListener(type, callback) {
+        const key = `${this.__uid}:${type}`;
+        const set = listeners.get(key);
+        if (!set) return;
+        const at = set.findIndex(e => e.callback === callback);
+        if (at >= 0) set.splice(at, 1);
+      },
+      dispatchEvent(event) { return fire(this, event.type, event); },
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+      closest() { return null; },
+      focus() {}, blur() {},
+      click() { fire(this, 'click', {}); },
+      getBoundingClientRect() { return { x: 0, y: 0, width: 320, height: 180, top: 0, left: 0, right: 320, bottom: 180 }; },
+      animate() { return { cancel() {}, finished: Promise.resolve() }; },
+      play() { this.paused = false; fire(this, 'play', {}); return Promise.resolve(); },
+      pause() { this.paused = true; fire(this, 'pause', {}); },
+      load() {},
+      decode() { return Promise.resolve(); },
+      getContext: () => null,
+      toDataURL: () => '',
+    };
+
+    Object.defineProperty(el, 'className', {
+      get() { return el.classList.value; },
+      set(value) {
+        el.classList = makeClassList();
+        String(value || '').split(/\s+/).filter(Boolean).forEach(n => el.classList.add(n));
+      },
+      configurable: true,
+    });
+
+    let srcValue = '';
+    Object.defineProperty(el, 'src', {
+      get() { return srcValue; },
+      set(value) {
+        srcValue = String(value || '');
+        if (!srcValue || srcValue === 'about:blank') return;
+        queueMicrotask(() => {
+          fire(el, el.tagName === 'VIDEO' ? 'loadeddata' : 'load', {});
+          fire(el, el.tagName === 'VIDEO' ? 'canplay' : 'load', {});
+        });
+      },
+      configurable: true,
+    });
+
+    return el;
+  }
+
+  const head = makeElement('head');
+  const body = makeElement('body');
+  const documentElement = makeElement('html');
+  documentElement.clientWidth = 1600;
+  documentElement.clientHeight = 900;
+
+  // Shared listener registry so `doc`/`win` dispatch exactly like elements.
+  function addListenerOn(owner, type, callback) {
+    const key = `${owner.__uid}:${type}`;
+    if (!listeners.has(key)) listeners.set(key, []);
+    listeners.get(key).push({ callback });
+  }
+
+  function removeListenerOn(owner, type, callback) {
+    const key = `${owner.__uid}:${type}`;
+    const set = listeners.get(key);
+    if (!set) return;
+    const at = set.findIndex(e => e.callback === callback);
+    if (at >= 0) set.splice(at, 1);
+  }
+
+  const doc = {
+    __uid: ++uid,
+    head,
+    body,
+    documentElement,
+    hidden: false,
+    hasFocus: () => true,
+    createElement: tag => makeElement(tag),
+    createTextNode: text => ({ nodeType: 3, textContent: text }),
+    addEventListener(type, callback) { addListenerOn(doc, type, callback); },
+    removeEventListener(type, callback) { removeListenerOn(doc, type, callback); },
+    dispatchEvent(event) { return fire(doc, event.type, event); },
+    getElementById(id) {
+      const walk = node => {
+        if (node.id === id) return node;
+        for (const child of node.children) {
+          const hit = walk(child);
+          if (hit) return hit;
+        }
+        return null;
+      };
+      return walk(body) || walk(head);
+    },
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+  };
+
+  const win = {
+    __uid: ++uid,
+    innerWidth: 1600,
+    innerHeight: 900,
+    devicePixelRatio: 1,
+    URL: globalThis.URL,
+    document: doc,
+    addEventListener(type, callback) { addListenerOn(win, type, callback); },
+    removeEventListener(type, callback) { removeListenerOn(win, type, callback); },
+    dispatchEvent(event) { return fire(win, event.type, event); },
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    requestAnimationFrame: fn => setTimeout(() => fn(1), 0),
+    cancelAnimationFrame: id => clearTimeout(id),
+    setTimeout, clearTimeout, setInterval, clearInterval,
+    ResizeObserver: class {
+      constructor(cb) { this.cb = cb; }
+      observe() {}
+      disconnect() {}
+    },
+  };
+
+  const dispatchTo = (scope, type, event) => fire(scope === 'win' ? win : doc, type, event);
+  const listenerCount = () => {
+    let total = 0;
+    for (const set of listeners.values()) total += set.length;
+    return total;
+  };
+
+  return { doc, win, body, head, documentElement, dispatchTo, listenerCount };
+}
+
+async function loadEngine() {
+  const source = await readFile(ENGINE_PATH, 'utf8');
+  const dom = createDom();
+  // Run the classic script inline so real globals (AbortController, URL, …) stay
+  // available, while `document`/`window` are bound to the DOM stub.
+  const factory = new Function(
+    'document',
+    'window',
+    `${source}\nreturn globalThis.__agyWallpaperEngine;`
+  );
+  const api = factory(dom.doc, dom.win);
+  assert.ok(api, 'engine attaches __agyWallpaperEngine to the global scope');
+  return { api, dom };
+}
+
+// --- fixtures -------------------------------------------------------------
+
+const portraitItem = {
+  id: 'wp_aaaaaaaaaaaaaaaa',
+  label: 'Portrait clip',
+  mediaType: 'video',
+  mimeType: 'video/mp4',
+  ext: 'mp4',
+  orientation: 'portrait',
+  width: 1080,
+  height: 1920,
+  hasPoster: true,
+  mediaUrl: 'http://127.0.0.1:4321/api/wallpaper/media/wp_aaaaaaaaaaaaaaaa?wt=t',
+  posterUrl: 'http://127.0.0.1:4321/api/wallpaper/poster/wp_aaaaaaaaaaaaaaaa?wt=p',
+};
+
+const landscapeItem = {
+  id: 'wp_bbbbbbbbbbbbbbbb',
+  label: 'Landscape clip',
+  mediaType: 'video',
+  mimeType: 'video/mp4',
+  ext: 'mp4',
+  orientation: 'landscape',
+  width: 1920,
+  height: 1080,
+  hasPoster: true,
+  mediaUrl: 'http://127.0.0.1:4321/api/wallpaper/media/wp_bbbbbbbbbbbbbbbb?wt=t',
+  posterUrl: 'http://127.0.0.1:4321/api/wallpaper/poster/wp_bbbbbbbbbbbbbbbb?wt=p',
+};
+
+let engine;
+
+before(async () => {
+  engine = await loadEngine();
+});
+
+// --- pure helpers ---------------------------------------------------------
+
+describe('engine layout helpers', () => {
+  test('resolveEffectiveLayout supports all 7 layout modes', () => {
+    const { resolveEffectiveLayout } = engine.api;
+
+    for (const mode of ['cover', 'contain', 'blur-wings', 'tile-x', 'triptych-sync', 'triptych-multi']) {
+      assert.equal(resolveEffectiveLayout({ layoutMode: mode }, 1600, 900, landscapeItem), mode, mode);
+    }
+    // Plus 'auto' as the 7th selectable mode in the Studio UI.
+    assert.ok(['cover', 'blur-wings', 'triptych-sync'].includes(
+      resolveEffectiveLayout({ layoutMode: 'auto' }, 1600, 900, portraitItem)
+    ));
+  });
+
+  test('auto layout picks 3-panel for portrait media on a wide window', () => {
+    const { resolveEffectiveLayout } = engine.api;
+    assert.equal(resolveEffectiveLayout({ layoutMode: 'auto' }, 1600, 900, portraitItem), 'triptych-sync');
+    // 900x900 is square (aspect 1.0), so auto keeps the safe full-bleed layout.
+    assert.equal(resolveEffectiveLayout({ layoutMode: 'auto' }, 900, 900, portraitItem), 'cover');
+    assert.equal(resolveEffectiveLayout({ layoutMode: 'auto' }, 900, 700, portraitItem), 'blur-wings');
+    assert.equal(resolveEffectiveLayout({ layoutMode: 'auto' }, 600, 900, portraitItem), 'cover');
+    assert.equal(resolveEffectiveLayout({ layoutMode: 'auto' }, 1600, 900, landscapeItem), 'cover');
+    assert.equal(resolveEffectiveLayout({ layoutMode: 'auto' }, 1600, 2000, portraitItem), 'cover');
+  });
+
+  test('triptych modes degrade to cover on narrow viewports', () => {
+    const { resolveEffectiveLayout } = engine.api;
+    assert.equal(resolveEffectiveLayout({ layoutMode: 'triptych-sync' }, 600, 900, portraitItem), 'cover');
+    assert.equal(resolveEffectiveLayout({ layoutMode: 'triptych-multi' }, 700, 900, portraitItem), 'cover');
+  });
+
+  test('computeTriptychPlan uses one decoder with poster side panels in sync mode', () => {
+    const { computeTriptychPlan } = engine.api;
+    const active = { ...portraitItem, width: 2160, height: 3840 };
+    const plan = computeTriptychPlan({ layoutMode: 'triptych-sync', triptychEconomy: 'auto' }, active, 'triptych-sync');
+
+    assert.equal(plan.panels.length, 3);
+    assert.equal(plan.compositor, true, 'sync mode composites a single video across 3 panels');
+    assert.ok(plan.canvasBudget, 'a canvas budget is computed for the compositor');
+    assert.equal(plan.canvasBudget.tier, 'auto-4k', '4K sources drop to the 4K budget tier');
+  });
+
+  test('computeTriptychPlan honours three distinct items in mixed mode', () => {
+    const { computeTriptychPlan } = engine.api;
+    const a = { ...portraitItem, id: 'wp_1111111111111111' };
+    const b = { ...portraitItem, id: 'wp_2222222222222222' };
+    const c = { ...portraitItem, id: 'wp_3333333333333333' };
+    const state = { layoutMode: 'triptych-multi', activeId: a.id, triptychSlots: [a.id, b.id, c.id], items: [a, b, c] };
+    const plan = computeTriptychPlan(state, a, 'triptych-multi');
+
+    assert.deepEqual(plan.panels.map(p => p.item.id), [a.id, b.id, c.id]);
+    assert.equal(plan.compositor, false, 'mixed mode plays three independent elements');
+  });
+
+  test('economy mode posterizes only the outer panels', () => {
+    const { computeTriptychPlan, shouldUseEconomyMode } = engine.api;
+    const state = {
+      layoutMode: 'triptych-multi',
+      triptychEconomy: 'economy',
+      activeId: portraitItem.id,
+      triptychSlots: [portraitItem.id, portraitItem.id, portraitItem.id],
+      items: [portraitItem],
+    };
+    assert.equal(shouldUseEconomyMode(state, [], 'triptych-multi'), true);
+    const plan = computeTriptychPlan(state, portraitItem, 'triptych-multi');
+    assert.equal(plan.panels[0].posterOnly, true);
+    assert.equal(plan.panels[1].posterOnly, false, 'the centre panel keeps its decoder');
+    assert.equal(plan.panels[2].posterOnly, true);
+  });
+
+  test('resolveCanvasBudget scales 4K down and respects the smooth tier', () => {
+    const { resolveCanvasBudget } = engine.api;
+    const auto4k = resolveCanvasBudget({ triptychEconomy: 'auto' }, 3840, 2160);
+    assert.equal(auto4k.tier, 'auto-4k');
+    assert.ok(auto4k.maxPixels <= 3840 * 2160);
+
+    const smooth = resolveCanvasBudget({ triptychEconomy: 'smooth' }, 3840, 2160);
+    assert.equal(smooth.tier, 'smooth-4k');
+    assert.equal(smooth.fps, 30);
+  });
+});
+
+// --- web embed resolver ---------------------------------------------------
+
+describe('resolveWebEmbedUrl', () => {
+  test('resolves Bilibili BV and av URLs to the player embed', () => {
+    const { resolveWebEmbedUrl } = engine.api;
+
+    const bv = resolveWebEmbedUrl('https://www.bilibili.com/video/BV1xx411c7mD', { smartEmbed: true });
+    assert.equal(bv.kind, 'iframe');
+    assert.equal(bv.provider, 'bilibili');
+    assert.match(bv.url, /player\.bilibili\.com\/player\.html\?bvid=BV1xx411c7mD/);
+
+    const av = resolveWebEmbedUrl('https://www.bilibili.com/video/av12345', { smartEmbed: true });
+    assert.match(av.url, /aid=12345/);
+  });
+
+  test('resolves YouTube watch, shorts and youtu.be forms', () => {
+    const { resolveWebEmbedUrl } = engine.api;
+
+    for (const url of [
+      'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      'https://youtu.be/dQw4w9WgXcQ',
+      'https://www.youtube.com/shorts/dQw4w9WgXcQ',
+      'https://www.youtube.com/live/dQw4w9WgXcQ',
+    ]) {
+      const out = resolveWebEmbedUrl(url, { smartEmbed: true });
+      assert.equal(out.provider, 'youtube', url);
+      assert.match(out.url, /youtube\.com\/embed\/dQw4w9WgXcQ/, url);
+    }
+  });
+
+  test('resolves Twitch channels to the Twitch player', () => {
+    const { resolveWebEmbedUrl } = engine.api;
+    const out = resolveWebEmbedUrl('https://www.twitch.tv/somestreamer', { smartEmbed: true });
+    assert.equal(out.provider, 'twitch');
+    assert.match(out.url, /player\.twitch\.tv\/\?channel=somestreamer/);
+  });
+
+  test('smartEmbed=false keeps the original URL instead of rewriting it', () => {
+    const { resolveWebEmbedUrl } = engine.api;
+    const out = resolveWebEmbedUrl('https://www.bilibili.com/video/BV1xx411c7mD', { smartEmbed: false });
+    assert.equal(out.provider, 'web');
+    assert.equal(out.url, 'https://www.bilibili.com/video/BV1xx411c7mD');
+  });
+
+  test('direct media URLs resolve to video/image kinds', () => {
+    const { resolveWebEmbedUrl } = engine.api;
+    assert.equal(resolveWebEmbedUrl('https://example.com/clip.mp4', { smartEmbed: false }).kind, 'video');
+    assert.equal(resolveWebEmbedUrl('https://example.com/pic.gif', { smartEmbed: false }).kind, 'image');
+  });
+
+  test('rejects non-http(s), credentialed and malformed URLs', () => {
+    const { resolveWebEmbedUrl } = engine.api;
+    for (const bad of [
+      'file:///etc/passwd',
+      'javascript:alert(1)',
+      'http://user:pass@example.com/',
+      'not a url',
+      '',
+      null,
+    ]) {
+      assert.equal(resolveWebEmbedUrl(bad, { smartEmbed: true }), null, String(bad));
+    }
+  });
+});
+
+// --- hotkeys --------------------------------------------------------------
+
+describe('engine hotkeys', () => {
+  test('DEFAULT_HOTKEYS covers the 11 customizable actions', () => {
+    const { DEFAULT_HOTKEYS } = engine.api;
+    assert.equal(Object.keys(DEFAULT_HOTKEYS).length, 11);
+    assert.equal(DEFAULT_HOTKEYS.toggleHud, 'Ctrl+Alt+P');
+    assert.equal(DEFAULT_HOTKEYS.seekForward, 'Ctrl+Alt+ArrowRight');
+    assert.equal(DEFAULT_HOTKEYS.seekBackward, 'Ctrl+Alt+ArrowLeft');
+  });
+
+  test('formatEventToHotkey converts a KeyboardEvent shape', () => {
+    const { formatEventToHotkey } = engine.api;
+    assert.equal(formatEventToHotkey({ code: 'KeyP', key: 'p', ctrlKey: true, altKey: true }), 'Ctrl+Alt+P');
+    assert.equal(formatEventToHotkey({ code: 'Digit0', key: '0', altKey: true }), 'Alt+0');
+    assert.equal(formatEventToHotkey({ code: 'ArrowRight', key: 'ArrowRight', ctrlKey: true, altKey: true }), 'Ctrl+Alt+ArrowRight');
+    assert.equal(formatEventToHotkey({ code: 'KeyP', key: 'p', metaKey: true }), '', 'meta chords are excluded');
+  });
+
+  test('normalizeHotkey agrees with the store implementation', () => {
+    const { normalizeHotkey } = engine.api;
+    assert.equal(normalizeHotkey('control+alt+p'), 'Ctrl+Alt+P');
+    assert.equal(normalizeHotkey('alt+9'), 'Alt+9');
+    assert.equal(normalizeHotkey(''), '');
+    assert.equal(normalizeHotkey('P'), '');
+  });
+});
+
+// --- engine instance behaviour -------------------------------------------
+
+function freshEngine(extra = {}) {
+  const d = createDom();
+  const statuses = [];
+  const instance = engine.api.createWallpaperEngine({
+    document: d.doc,
+    window: d.win,
+    onStatusChange: s => statuses.push(s),
+    ...extra,
+  });
+  return { d, instance, statuses };
+}
+
+describe('createWallpaperEngine', () => {
+  test('exposes the documented control surface and disposes cleanly', () => {
+    const { instance } = freshEngine();
+    for (const method of ['applyState', 'setPaused', 'getLiveVideos', 'setWebInteractive', 'isWebInteractive', 'reloadWeb', 'setHotkeyRecording', 'setHotkeys', 'showCinemaHud', 'hideCinemaHud', 'getDiagnostics', 'dispose']) {
+      assert.equal(typeof instance[method], 'function', method);
+    }
+    assert.equal(instance.getDiagnostics().status, 'disabled');
+    instance.dispose();
+    assert.equal(instance.getDiagnostics().status, 'disposed');
+  });
+
+  test('a disabled state renders nothing', async () => {
+    const { d, instance, statuses } = freshEngine();
+    await instance.applyState({ enabled: false, items: [landscapeItem], activeId: landscapeItem.id });
+
+    assert.equal(d.body.children.length, 0, 'no scene is mounted');
+    assert.ok(statuses.some(s => s.status === 'disabled' || s.layout === undefined));
+    instance.dispose();
+  });
+
+  test('mounts a scene for an enabled image wallpaper', async () => {
+    const imageItem = {
+      ...landscapeItem,
+      mediaType: 'image',
+      mimeType: 'image/png',
+      posterUrl: 'http://127.0.0.1:4321/api/wallpaper/media/wp_bbbbbbbbbbbbbbbb?wt=i',
+    };
+    const { d, instance } = freshEngine();
+
+    await instance.applyState({
+      enabled: true,
+      items: [imageItem],
+      activeId: imageItem.id,
+      muted: true,
+      layoutMode: 'cover',
+    });
+
+    const root = d.body.children.find(c => c.id === 'agy-wallpaper-engine-root');
+    assert.ok(root, 'the engine mounts its root node');
+    assert.equal(d.documentElement.dataset.agyWallpaperEngine, 'active');
+    assert.ok(d.head.children.some(c => c.id === 'agy-wallpaper-engine-style'), 'engine CSS is injected');
+
+    instance.dispose();
+    assert.equal(d.documentElement.dataset.agyWallpaperEngine, undefined, 'dispose clears the document flag');
+    assert.equal(d.body.children.filter(c => c.id === 'agy-wallpaper-engine-root').length, 0);
+  });
+
+  test('dispose is idempotent and leaves zero listeners behind', () => {
+    const { d, instance } = freshEngine();
+    assert.ok(d.listenerCount() > 0, 'global key listeners are attached on construction');
+
+    instance.dispose();
+    instance.dispose();
+    assert.equal(d.listenerCount(), 0, 'every listener was removed');
+  });
+});
+
+// --- cinema HUD & web mode ------------------------------------------------
+
+describe('cinema HUD and in-place fullscreen', () => {
+  function engineWithVideo() {
+    const d = createDom();
+    const instance = engine.api.createWallpaperEngine({
+      document: d.doc,
+      window: d.win,
+      resolveMediaUrl: item => item.mediaUrl,
+      resolvePosterUrl: item => item.posterUrl,
+      onHotkeyAction: () => {},
+    });
+    return { d, instance };
+  }
+
+  test('Ctrl+Alt opens the cinema HUD when a video is live', async () => {
+    const { d, instance } = engineWithVideo();
+
+    await instance.applyState({ enabled: true, items: [landscapeItem], activeId: landscapeItem.id, layoutMode: 'cover', muted: true });
+    assert.ok(instance.getLiveVideos().length >= 1, 'the video is live');
+
+    d.dispatchTo('doc', 'keydown', {
+      code: 'KeyP', key: 'p', ctrlKey: true, altKey: true, target: d.body,
+    });
+
+    const hud = d.body.children.find(c => c.id === 'agy-wallpaper-cinema-hud');
+    assert.ok(hud, 'the HUD element is mounted');
+    assert.equal(hud.getAttribute('data-open'), 'true', 'the HUD opens on the chord');
+
+    instance.dispose();
+  });
+
+  test('the HUD carries custom high-contrast track rails', async () => {
+    const { d, instance } = engineWithVideo();
+    await instance.applyState({ enabled: true, items: [landscapeItem], activeId: landscapeItem.id, layoutMode: 'cover' });
+    assert.equal(instance.showCinemaHud(true), true);
+
+    const hudStyle = d.head.children.find(c => c.id === 'agy-wallpaper-cinema-hud-style');
+    assert.ok(hudStyle, 'HUD stylesheet is injected');
+    assert.match(hudStyle.textContent, /\.wp-hud-rail\b/, 'the custom track rail is styled');
+    assert.match(hudStyle.textContent, /\.wp-hud-rail-fill/, 'the rail fill gradient is styled');
+    assert.match(hudStyle.textContent, /input\[type="range"\]/, 'the native range is reset onto the custom rail');
+
+    instance.hideCinemaHud();
+    instance.dispose();
+  });
+
+  test('web mode mounts a sandboxed iframe for a Bilibili URL', async () => {
+    const { d, instance } = engineWithVideo();
+
+    await instance.applyState({
+      enabled: true,
+      backdropMode: 'web',
+      webUrl: 'https://www.bilibili.com/video/BV1xx411c7mD',
+      webUseSmartEmbed: true,
+      items: [],
+      activeId: '',
+    });
+
+    const iframe = d.doc.getElementById('agy-wp-web-frame');
+    assert.ok(iframe, 'an iframe is mounted');
+    assert.equal(iframe.tagName, 'IFRAME');
+    assert.match(iframe.src, /player\.bilibili\.com/);
+    assert.match(iframe.getAttribute('sandbox'), /allow-scripts/);
+    assert.equal(iframe.getAttribute('referrerpolicy'), 'strict-origin');
+
+    instance.dispose();
+  });
+
+  test('in-place fullscreen activates and Esc exits it', async () => {
+    const { d, instance } = engineWithVideo();
+
+    await instance.applyState({
+      enabled: true,
+      backdropMode: 'web',
+      webUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      webUseSmartEmbed: true,
+      items: [],
+      activeId: '',
+    });
+
+    assert.equal(instance.isWebInteractive(), false);
+    assert.equal(instance.setWebInteractive(true), true, 'interactive fullscreen engages');
+    assert.equal(d.documentElement.dataset.agyWpWebInteractive, 'on');
+    const exitBar = d.doc.getElementById('agy-wallpaper-web-exit-bar');
+    assert.ok(exitBar, 'an exit bar is mounted so the user can always leave');
+    assert.ok(
+      exitBar.children.some(c => c.getAttribute('data-action') === 'web-exit'),
+      'the exit bar offers a explicit return control'
+    );
+
+    d.dispatchTo('doc', 'keydown', { code: 'Escape', key: 'Escape', target: d.body });
+    assert.equal(instance.isWebInteractive(), false, 'Esc exits in-place fullscreen');
+    assert.equal(d.documentElement.dataset.agyWpWebInteractive, undefined);
+
+    instance.dispose();
+  });
+
+  test('an invalid web URL reports an error instead of mounting', async () => {
+    const statuses = [];
+    const d = createDom();
+    const instance = engine.api.createWallpaperEngine({
+      document: d.doc,
+      window: d.win,
+      onStatusChange: s => statuses.push(s),
+    });
+
+    await instance.applyState({ enabled: true, backdropMode: 'web', webUrl: 'javascript:alert(1)', items: [] });
+
+    assert.ok(statuses.some(s => s.status === 'error'), 'an error status is emitted');
+    assert.equal(d.doc.getElementById('agy-wp-web-frame'), null, 'nothing is mounted for an unsafe URL');
+    instance.dispose();
+  });
+});
+
+// --- custom hotkeys -------------------------------------------------------
+
+describe('custom hotkeys and unbinding', () => {
+  async function engineForHotkeys() {
+    const actions = [];
+    const d = createDom();
+    const instance = engine.api.createWallpaperEngine({
+      document: d.doc,
+      window: d.win,
+      onHotkeyAction: a => actions.push(a),
+    });
+    await instance.applyState({ enabled: true, items: [landscapeItem], activeId: landscapeItem.id, layoutMode: 'cover' });
+    return { d, instance, actions };
+  }
+
+  test('setHotkeys rebinds an action to a new chord', async () => {
+    const { d, instance, actions } = await engineForHotkeys();
+
+    instance.setHotkeys({ nextWallpaper: 'Ctrl+Alt+N' });
+
+    d.dispatchTo('doc', 'keydown', { code: 'Digit2', key: '2', altKey: true, target: d.body });
+    assert.equal(actions.includes('nextWallpaper'), false, 'the previous chord is unbound');
+
+    d.dispatchTo('doc', 'keydown', { code: 'KeyN', key: 'n', ctrlKey: true, altKey: true, target: d.body });
+    assert.equal(actions.includes('nextWallpaper'), true, 'the new chord fires the action');
+
+    instance.dispose();
+  });
+
+  test('an empty hotkey unbinds the action entirely', async () => {
+    const { d, instance, actions } = await engineForHotkeys();
+
+    instance.setHotkeys({ nextWallpaper: '' });
+    d.dispatchTo('doc', 'keydown', { code: 'Digit2', key: '2', altKey: true, target: d.body });
+    assert.equal(actions.includes('nextWallpaper'), false, 'an unbound action never fires');
+
+    instance.dispose();
+  });
+
+  test('hotkey recording suppresses dispatch while the recorder is open', async () => {
+    const { d, instance, actions } = await engineForHotkeys();
+
+    instance.setHotkeyRecording(true);
+    d.dispatchTo('doc', 'keydown', { code: 'Digit2', key: '2', altKey: true, target: d.body });
+    assert.equal(actions.includes('nextWallpaper'), false, 'recording swallows the chord');
+
+    instance.setHotkeyRecording(false);
+    d.dispatchTo('doc', 'keydown', { code: 'Digit2', key: '2', altKey: true, target: d.body });
+    assert.equal(actions.includes('nextWallpaper'), true, 'dispatch resumes after recording');
+
+    instance.dispose();
+  });
+});
+
+// --- capturePosterFromMedia ----------------------------------------------
+
+describe('capturePosterFromMedia', () => {
+  test('returns an empty poster when the environment has no canvas support', async () => {
+    const blank = await engine.api.capturePosterFromMedia({ name: 'x.mp4', type: 'video/mp4' }, 'video/mp4', {});
+    assert.deepEqual(
+      { width: blank.width, height: blank.height, posterDataUrl: blank.posterDataUrl },
+      { width: 0, height: 0, posterDataUrl: '' }
+    );
+  });
+});

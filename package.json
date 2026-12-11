@@ -1,0 +1,53 @@
+{
+  "name": "agy-aurora",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "AGY Aurora — live GIF, video & web backdrop media engine for Antigravity. Zero-dependency, MIT-licensed.",
+  "license": "MIT",
+  "author": "LeonMinGod",
+  "engines": {
+    "node": ">=20"
+  },
+  "main": "sidecars/aurora/main.mjs",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/LeonMinGod/agy-aurora.git"
+  },
+  "bugs": {
+    "url": "https://github.com/LeonMinGod/agy-aurora/issues"
+  },
+  "homepage": "https://github.com/LeonMinGod/agy-aurora#readme",
+  "keywords": [
+    "antigravity",
+    "agy",
+    "wallpaper",
+    "live-wallpaper",
+    "video-background",
+    "gif-wallpaper",
+    "wallpaper-engine",
+    "sidecar",
+    "plugin"
+  ],
+  "files": [
+    "assets",
+    "lib",
+    "scripts",
+    "sidecars",
+    "plugin.json",
+    "install.ps1",
+    "install.sh",
+    "uninstall.ps1",
+    "uninstall.sh",
+    "README.md",
+    "README_EN.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "start": "node sidecars/aurora/main.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "install:local": "node scripts/install.mjs",
+    "uninstall:local": "node scripts/uninstall.mjs"
+  },
+  "dependencies": {}
+}

@@ -1,0 +1,221 @@
+#!/usr/bin/env node
+/**
+ * AGY Aurora — Wallpaper & Web Media Studio sidecar.
+ *
+ * Zero-dependency Node.js (>= 20) HTTP server that exposes the Studio UI and the
+ * `/api/wallpaper/*` REST surface on loopback only.
+ *
+ * Two supported launch modes:
+ *
+ *   1. Antigravity native sidecar
+ *      Antigravity spawns `node main.mjs` and injects `SIDECAR_UI_PORT` +
+ *      `SIDECAR_UI_TOKEN`. The host's boot URL already carries the token.
+ *
+ *   2. Standalone (`npm start`)
+ *      No env is provided, so the server binds an ephemeral port and mints a
+ *      one-time token, then prints the loopback URL (token included) to stdout.
+ *
+ * Either way the server only ever listens on 127.0.0.1.
+ */
+import { createServer } from 'node:http';
+import { randomBytes } from 'node:crypto';
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+import { pluginDataDir } from '../../lib/paths.mjs';
+import { createWallpaperAutoRotator, createWallpaperStore } from '../../lib/wallpaper-store.mjs';
+import { createWallpaperHttpHandler } from '../../lib/wallpaper-http.mjs';
+
+const LOOPBACK = '127.0.0.1';
+const DEFAULT_LANGUAGE = 'zh-CN';
+
+function readFirstEnv(env, names) {
+  for (const name of names) {
+    const value = env?.[name];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return '';
+}
+
+function parsePort(raw) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return 0;
+  const port = Number(String(raw).trim());
+  return Number.isInteger(port) && port >= 0 && port <= 65535 ? port : 0;
+}
+
+/**
+ * Start the AGY Aurora Studio server.
+ *
+ * @param {object} [opts]
+ * @param {number} [opts.port]        Port to bind (0 = ephemeral).
+ * @param {string} [opts.token]       Master token required for the Studio & REST API.
+ * @param {string} [opts.dataDir]     Directory for wallpapers + state.json.
+ * @param {string} [opts.host]        Bind host; loopback only.
+ * @param {string} [opts.language]    Default Studio language tag.
+ * @param {object} [opts.env]         Environment (defaults to process.env).
+ * @param {object} [opts.store]       Pre-built store (mainly for tests).
+ * @param {object} [opts.rotator]     Pre-built auto-rotator (mainly for tests).
+ * @param {boolean} [opts.standalone] Force standalone mode (mint a token, print a URL).
+ * @param {(line: string) => void} [opts.log] Sink for human-readable log lines.
+ * @returns {Promise<{ port:number, host:string, url:string, token:string, dataDir:string,
+ *                     server:import('node:http').Server, store:object, rotator:object,
+ *                     handler:Function, close:() => Promise<void> }>}
+ */
+export async function startWallpaperMediaServer(opts = {}) {
+  const env = opts.env || process.env;
+  const log = typeof opts.log === 'function' ? opts.log : line => process.stdout.write(`${line}\n`);
+
+  const envPort = readFirstEnv(env, ['SIDECAR_UI_PORT', 'ANTIGRAVITY_SIDECAR_WEB_PORT', 'PORT']);
+  const envToken = readFirstEnv(env, ['SIDECAR_UI_TOKEN', 'ANTIGRAVITY_SIDECAR_UI_TOKEN']);
+
+  const port = opts.port !== undefined ? parsePort(opts.port) : parsePort(envPort);
+  const dataDir = opts.dataDir || env.AGY_AURORA_DATA_DIR || pluginDataDir({ env });
+  const language = opts.language || env.AGY_AURORA_LANGUAGE || DEFAULT_LANGUAGE;
+
+  // In standalone mode (no injected token) we mint one and hand it over via the
+  // printed URL, so the Studio is never reachable without a credential.
+  const token = typeof opts.token === 'string' && opts.token.trim()
+    ? opts.token.trim()
+    : (envToken || randomBytes(24).toString('base64url'));
+  const standalone = opts.standalone ?? !envToken;
+
+  const store = opts.store || createWallpaperStore(dataDir);
+  const rotator = opts.rotator || createWallpaperAutoRotator(store, {
+    onRotate: () => {},
+  });
+
+  const handler = createWallpaperHttpHandler(store, {
+    token,
+    isEnabled: () => true,
+    getLanguage: () => language,
+    getNextRotateAt: () => rotator.getNextRotateAt(),
+    onChange: state => { rotator.sync(state); },
+  });
+
+  /** Constant-time-ish master-token comparison kept out of the shared handler path. */
+  function matchesMasterToken(provided) {
+    if (typeof provided !== 'string' || !provided) return false;
+    const a = Buffer.from(provided, 'utf8');
+    const b = Buffer.from(token, 'utf8');
+    return a.length === b.length && a.equals(b);
+  }
+
+  function readToken(req, url) {
+    const header = req.headers?.['x-agy-sidecar-token'] || req.headers?.['x-sidecar-token'];
+    const fromHeader = String(Array.isArray(header) ? header[0] : header || '').trim();
+    if (fromHeader) return fromHeader;
+    return (url.searchParams.get('token') || '').trim();
+  }
+
+  const server = createServer((req, res) => {
+    let url;
+    try {
+      url = new URL(req.url || '/', `http://${LOOPBACK}:${port || 0}`);
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'Bad request' }));
+      return;
+    }
+
+    const handle = async () => {
+      // The wallpaper handler owns `/`, `/wallpaper` and everything under
+      // `/api/wallpaper`; it performs its own ticket/master-token checks.
+      if (await handler(req, res, url)) return;
+
+      const provided = readToken(req, url);
+      if (!matchesMasterToken(provided) && !handler.verifyStudioToken?.(provided)) {
+        res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: false, error: 'Unauthorized' }));
+        return;
+      }
+
+      res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(req.method === 'HEAD' ? undefined : JSON.stringify({ ok: false, error: 'Not found' }));
+    };
+
+    handle().catch(error => {
+      if (res.headersSent) {
+        if (!res.writableEnded) res.end();
+        return;
+      }
+      res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ ok: false, error: 'Internal Aurora error' }));
+    });
+  });
+
+  await new Promise((resolve, reject) => {
+    const onError = error => {
+      server.off('listening', onListening);
+      reject(error);
+    };
+    const onListening = () => {
+      server.off('error', onError);
+      resolve();
+    };
+    server.once('error', onError);
+    server.once('listening', onListening);
+    server.listen(port, LOOPBACK);
+  });
+
+  const address = server.address();
+  const boundPort = typeof address === 'object' && address ? address.port : port;
+  const url = `http://${LOOPBACK}:${boundPort}/?token=${encodeURIComponent(token)}`;
+
+  // Warm the rotator so a persisted auto-rotate schedule resumes immediately.
+  void rotator.sync();
+
+  let closed = false;
+  async function close() {
+    if (closed) return;
+    closed = true;
+    await new Promise(resolve => {
+      server.close(() => resolve());
+      server.closeAllConnections?.();
+    });
+    rotator.dispose();
+  }
+
+  if (standalone) {
+    log('[agy-aurora] AGY Aurora Studio is running (standalone loopback mode).');
+    log(`[agy-aurora] Open: ${url}`);
+    log(`[agy-aurora] Data: ${dataDir}`);
+    log('[agy-aurora] Press Ctrl+C to stop.');
+  } else {
+    log(`[agy-aurora] Studio listening on ${LOOPBACK}:${boundPort}`);
+  }
+
+  return { port: boundPort, host: LOOPBACK, url, token, dataDir, server, store, rotator, handler, close };
+}
+
+const isDirectRun = (() => {
+  if (!process.argv[1]) return false;
+  const norm = p => {
+    let resolved = p;
+    try { resolved = realpathSync(p); } catch {}
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  };
+  return norm(fileURLToPath(import.meta.url)) === norm(process.argv[1]);
+})();
+
+if (isDirectRun) {
+  const instance = await startWallpaperMediaServer();
+
+  let shuttingDown = false;
+  const shutdown = signal => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    process.stdout.write(`[agy-aurora] ${signal} received — shutting down.\n`);
+    instance.close().then(
+      () => process.exit(0),
+      () => process.exit(1)
+    );
+    // Never hang a restart-policy supervisor on a stuck handle.
+    setTimeout(() => process.exit(0), 4000).unref();
+  };
+
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGHUP', () => shutdown('SIGHUP'));
+}
+
+export default startWallpaperMediaServer;

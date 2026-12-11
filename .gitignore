@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+package-lock.json
+
+# Local scratch / debug output
+scratch/
+*.log
+*-out.txt
+*-res.txt
+
+# OS noise
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor noise
+.vscode/
+.idea/
+*.swp
+
+# Local plugin data (never committed — may contain user paths/media)
+plugin_data/
+wallpapers/
