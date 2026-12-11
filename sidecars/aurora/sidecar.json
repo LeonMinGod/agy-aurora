@@ -5,6 +5,7 @@
   ],
   "restart_policy": "always",
   "display_name": "AGY 极光炫影",
+  "version": "1.1.1",
   "description": "Live GIF, video & web backdrop media engine: zero-copy local videos, full-window backdrop, 3-panel modes, playlists, Steam WE sync, Ctrl+Alt cinema HUD and a web player.",
   "has_web_ui": true,
   "agent_permissions": {

@@ -1,305 +1,21 @@
 // AGY Aurora — main-window client tests.
 //
 // `lib/aurora-client.js` is a classic browser IIFE, so these tests build a small
-// DOM + fetch stub, load the real file, and drive the public surface exactly as
-// the injected script would in a host window.
+// DOM + fetch stub, load the real files (engine → Studio UI → client, exactly the
+// order the injected bundle uses), and drive the public surface the way the
+// injected script would inside a host window.
 import { test, describe, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { createDomEnvironment } from './helpers/dom-stub.mjs';
+
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const CLIENT_PATH = join(ROOT, 'lib', 'aurora-client.js');
 const ENGINE_PATH = join(ROOT, 'lib', 'wallpaper-engine.js');
-
-// --- minimal DOM ----------------------------------------------------------
-
-function makeClassList() {
-  const set = new Set();
-  return {
-    add: (...names) => names.forEach(n => n && set.add(n)),
-    remove: (...names) => names.forEach(n => set.delete(n)),
-    contains: n => set.has(n),
-    toggle: (n, force) => {
-      const on = force === undefined ? !set.has(n) : Boolean(force);
-      if (on) set.add(n); else set.delete(n);
-      return on;
-    },
-    get value() { return [...set].join(' '); }
-  };
-}
-
-function createDom() {
-  const listeners = new Map();
-  let uid = 0;
-
-  const fire = (owner, type, event = {}) => {
-    const key = `${owner.__uid}:${type}`;
-    const set = listeners.get(key);
-    if (!set || !set.length) return false;
-    const ev = {
-      type,
-      target: owner,
-      defaultPrevented: false,
-      preventDefault() { this.defaultPrevented = true; },
-      stopPropagation() {},
-      ...event
-    };
-    for (const entry of [...set]) entry.callback.call(owner, ev);
-    return true;
-  };
-
-  function makeElement(tag) {
-    const el = {
-      __uid: ++uid,
-      tagName: String(tag).toUpperCase(),
-      children: [],
-      parentNode: null,
-      dataset: {},
-      attributes: new Map(),
-      classList: makeClassList(),
-      id: '',
-      textContent: '',
-      innerHTML: '',
-      hidden: false,
-      isConnected: true,
-      style: {
-        _props: new Map(),
-        setProperty(key, value) { this._props.set(key, String(value)); },
-        getPropertyValue(key) { return this._props.get(key) || ''; }
-      },
-      appendChild(child) { child.parentNode = this; this.children.push(child); return child; },
-      insertBefore(child, ref) {
-        child.parentNode = this;
-        const at = this.children.indexOf(ref);
-        if (at < 0) this.children.push(child); else this.children.splice(at, 0, child);
-        return child;
-      },
-      removeChild(child) {
-        const at = this.children.indexOf(child);
-        if (at >= 0) this.children.splice(at, 1);
-        child.parentNode = null;
-        return child;
-      },
-      remove() { this.parentNode?.removeChild?.(this); },
-      setAttribute(name, value) {
-        this.attributes.set(name, String(value));
-        if (name === 'id') this.id = String(value);
-        if (name === 'src') this.src = String(value);
-        if (name === 'hidden') this.hidden = true;
-      },
-      getAttribute(name) {
-        if (name === 'class') return this.classList.value;
-        if (name === 'id') return this.id;
-        if (name === 'src') return this.src ?? null;
-        return this.attributes.has(name) ? this.attributes.get(name) : null;
-      },
-      hasAttribute(name) { return this.attributes.has(name); },
-      removeAttribute(name) {
-        this.attributes.delete(name);
-        if (name === 'hidden') this.hidden = false;
-        if (name === 'src') this.src = '';
-      },
-      addEventListener(type, callback) {
-        const key = `${this.__uid}:${type}`;
-        if (!listeners.has(key)) listeners.set(key, []);
-        listeners.get(key).push({ callback });
-      },
-      removeEventListener(type, callback) {
-        const key = `${this.__uid}:${type}`;
-        const set = listeners.get(key);
-        if (!set) return;
-        const at = set.findIndex(e => e.callback === callback);
-        if (at >= 0) set.splice(at, 1);
-      },
-      dispatchEvent(event) { return fire(this, event.type, event); },
-      click() { fire(this, 'click', {}); },
-      contains(node) {
-        if (node === this) return true;
-        return this.children.some(child => (child === node ? true : child.contains?.(node) === true));
-      },
-      closest(selector) {
-        const parts = String(selector).split(',').map(s => s.trim()).filter(Boolean);
-        let node = this;
-        while (node) {
-          if (parts.some(part => matches(node, part))) return node;
-          node = node.parentNode;
-        }
-        return null;
-      },
-      querySelector(selector) {
-        for (const child of this.children) {
-          if (matches(child, selector)) return child;
-          const hit = child.querySelector?.(selector);
-          if (hit) return hit;
-        }
-        return null;
-      },
-      querySelectorAll(selector) {
-        const out = [];
-        for (const child of this.children) {
-          if (matches(child, selector)) out.push(child);
-          out.push(...(child.querySelectorAll?.(selector) || []));
-        }
-        return out;
-      },
-      getBoundingClientRect() { return { width: 264, height: 900, top: 0, left: 0 }; },
-      animate() { return { cancel() {}, finished: Promise.resolve() }; },
-      play() { return Promise.resolve(); },
-      pause() {},
-      load() {},
-      focus() {},
-      blur() {}
-    };
-
-    Object.defineProperty(el, 'className', {
-      get() { return el.classList.value; },
-      set(value) {
-        el.classList = makeClassList();
-        String(value || '').split(/\s+/).filter(Boolean).forEach(name => el.classList.add(name));
-      },
-      configurable: true
-    });
-
-    // The client positions itself relative to its siblings, like any DOM node.
-    Object.defineProperty(el, 'nextSibling', {
-      get() {
-        const siblings = el.parentNode?.children;
-        if (!siblings) return null;
-        return siblings[siblings.indexOf(el) + 1] || null;
-      },
-      configurable: true
-    });
-    Object.defineProperty(el, 'previousSibling', {
-      get() {
-        const siblings = el.parentNode?.children;
-        if (!siblings) return null;
-        const at = siblings.indexOf(el);
-        return at > 0 ? siblings[at - 1] : null;
-      },
-      configurable: true
-    });
-
-    let srcValue = '';
-    Object.defineProperty(el, 'src', {
-      get() { return srcValue; },
-      set(value) { srcValue = String(value || ''); },
-      configurable: true
-    });
-
-    return el;
-  }
-
-  /** Just enough selector matching for the handful the client uses. */
-  function matches(el, selector) {
-    if (!el?.tagName) return false;
-    if (selector.startsWith('#')) return el.id === selector.slice(1);
-    if (selector.startsWith('.')) return el.classList.contains(selector.slice(1));
-    const attrMatch = /^([a-z]+)?\[([\w-]+)(?:([*^$~|]?=)"?([^"\]]*)"?)?\]$/.exec(selector);
-    if (attrMatch) {
-      const [, tag, name, op, value] = attrMatch;
-      if (tag && el.tagName !== tag.toUpperCase()) return false;
-      const actual = el.getAttribute(name);
-      if (actual === null) return false;
-      if (!op) return true;
-      const got = String(actual);
-      if (op === '=') return got === value;
-      if (op === '^=') return got.startsWith(value);
-      if (op === '$=') return got.endsWith(value);
-      if (op === '*=') return got.includes(value);
-      return false;
-    }
-    if (/^[a-z]+$/i.test(selector)) return el.tagName === selector.toUpperCase();
-    return false;
-  }
-
-  const head = makeElement('head');
-  const body = makeElement('body');
-  const documentElement = makeElement('html');
-  documentElement.clientWidth = 1600;
-  documentElement.clientHeight = 900;
-
-  const doc = {
-    __uid: ++uid,
-    head,
-    body,
-    documentElement,
-    hidden: false,
-    hasFocus: () => true,
-    createElement: tag => makeElement(tag),
-    createTextNode: text => ({ nodeType: 3, textContent: text }),
-    addEventListener(type, callback) {
-      const key = `${doc.__uid}:${type}`;
-      if (!listeners.has(key)) listeners.set(key, []);
-      listeners.get(key).push({ callback });
-    },
-    removeEventListener(type, callback) {
-      const key = `${doc.__uid}:${type}`;
-      const set = listeners.get(key);
-      if (!set) return;
-      const at = set.findIndex(e => e.callback === callback);
-      if (at >= 0) set.splice(at, 1);
-    },
-    dispatchEvent(event) { return fire(doc, event.type, event); },
-    getElementById(id) {
-      const walk = node => {
-        if (node.id === id) return node;
-        for (const child of node.children) {
-          const hit = walk(child);
-          if (hit) return hit;
-        }
-        return null;
-      };
-      return walk(head) || walk(body);
-    },
-    querySelector(selector) {
-      return head.querySelector(selector) || body.querySelector(selector) || documentElement.querySelector(selector);
-    },
-    querySelectorAll(selector) {
-      return [...head.querySelectorAll(selector), ...body.querySelectorAll(selector)];
-    }
-  };
-
-  const win = {
-    __uid: ++uid,
-    innerWidth: 1600,
-    innerHeight: 900,
-    location: { origin: 'vscode-file://vscode-app' },
-    addEventListener(type, callback) {
-      const key = `${win.__uid}:${type}`;
-      if (!listeners.has(key)) listeners.set(key, []);
-      listeners.get(key).push({ callback });
-    },
-    removeEventListener(type, callback) {
-      const key = `${win.__uid}:${type}`;
-      const set = listeners.get(key);
-      if (!set) return;
-      const at = set.findIndex(e => e.callback === callback);
-      if (at >= 0) set.splice(at, 1);
-    },
-    dispatchEvent(event) { return fire(win, event.type, event); },
-    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
-    requestAnimationFrame: fn => setTimeout(() => fn(1), 0),
-    cancelAnimationFrame: id => clearTimeout(id),
-    setTimeout, clearTimeout, setInterval, clearInterval,
-    ResizeObserver: class { observe() {} disconnect() {} },
-    MutationObserver: class {
-      constructor(cb) { this.cb = cb; }
-      observe() {}
-      disconnect() {}
-    },
-    URL: globalThis.URL,
-    AbortController: globalThis.AbortController
-  };
-  win.document = doc;
-
-  return { doc, win, body, head, documentElement, fire, listenerCount: () => {
-    let total = 0;
-    for (const set of listeners.values()) total += set.length;
-    return total;
-  } };
-}
+const UI_PATH = join(ROOT, 'lib', 'wallpaper-ui.js');
 
 /** Sidebar shell mirroring what the host actually renders. */
 function buildSidebar(dom) {
@@ -325,57 +41,13 @@ function buildSidebar(dom) {
 
 let clientSource;
 let engineSource;
+let uiSource;
 
 before(async () => {
   clientSource = await readFile(CLIENT_PATH, 'utf8');
   engineSource = await readFile(ENGINE_PATH, 'utf8');
+  uiSource = await readFile(UI_PATH, 'utf8');
 });
-
-/**
- * Load the engine + client into a fresh DOM. Real `globalThis` stays available for
- * AbortController/fetch/URL while `document`/`window` bind to the stub.
- */
-function loadClient({ withEngine = true } = {}) {
-  const dom = createDom();
-  const calls = [];
-  const instances = [];
-
-  const fakeFetch = (url, init = {}) => {
-    calls.push({ url: String(url), init });
-    const path = String(url);
-    if (path.endsWith('/state')) {
-      return Promise.resolve(jsonResponse({
-        ok: true,
-        items: [{ id: 'wp_aaaaaaaaaaaaaaaa', label: 'A', mediaType: 'video', mediaUrl: '/api/wallpaper/media/wp_aaaaaaaaaaaaaaaa?wt=1' }],
-        activeId: 'wp_aaaaaaaaaaaaaaaa',
-        enabled: true,
-        muted: true,
-        volume: 0.4,
-        backdropMode: 'wallpaper'
-      }));
-    }
-    if (path.endsWith('/config') || path.endsWith('/step') || path.endsWith('/web')) {
-      return Promise.resolve(jsonResponse({ ok: true, items: [], activeId: '', enabled: true, volume: 0.4, muted: true }));
-    }
-    return Promise.resolve(jsonResponse({ ok: true }));
-  };
-  dom.win.fetch = fakeFetch;
-
-  const factory = new Function(
-    'document',
-    'window',
-    `${withEngine ? engineSource : ''}\n${clientSource}\nreturn globalThis.__agyAuroraClient;`
-  );
-  const api = factory(dom.doc, dom.win);
-  assert.ok(api, 'the client attaches __agyAuroraClient');
-  // The client prefers the injected scope; the harness always hands it over
-  // explicitly so tests never depend on Node exposing a global `window`.
-  const rawBoot = api.boot;
-  api.boot = (config = {}) => rawBoot({ window: dom.win, document: dom.doc, ...config });
-  const boot = api.boot;
-
-  return { api, boot, dom, calls, fakeFetch };
-}
 
 function jsonResponse(data, status = 200) {
   return {
@@ -386,7 +58,92 @@ function jsonResponse(data, status = 200) {
   };
 }
 
+const SAMPLE_STATE = {
+  ok: true,
+  items: [{
+    id: 'wp_aaaaaaaaaaaaaaaa',
+    label: 'A',
+    mediaType: 'video',
+    mediaUrl: '/api/wallpaper/media/wp_aaaaaaaaaaaaaaaa?wt=1',
+    posterUrl: '/api/wallpaper/poster/wp_aaaaaaaaaaaaaaaa?wt=2'
+  }],
+  activeId: 'wp_aaaaaaaaaaaaaaaa',
+  enabled: true,
+  muted: true,
+  volume: 0.4,
+  backdropMode: 'wallpaper',
+  webUrl: '',
+  playlists: []
+};
+
+/**
+ * Load engine + Studio UI + client into a fresh DOM. Real `globalThis` stays
+ * available for AbortController/fetch/URL while `document`/`window` bind to the
+ * stub, which is what the injected bundle sees in the host renderer.
+ */
+function loadClient({ withEngine = true, withStudio = true, state = SAMPLE_STATE } = {}) {
+  const dom = createDomEnvironment();
+  const calls = [];
+  const engineInstances = [];
+
+  const fakeFetch = (url, init = {}) => {
+    calls.push({ url: String(url), init });
+    const path = String(url).split('?')[0];
+    if (path.endsWith('/state')) return Promise.resolve(jsonResponse({ ...state }));
+    if (/\/(config|step|web|select|slots|playlist|reorder|history\/clear)$/.test(path)) {
+      return Promise.resolve(jsonResponse({ ...state }));
+    }
+    return Promise.resolve(jsonResponse({ ok: true }));
+  };
+  dom.win.fetch = fakeFetch;
+
+  const factory = new Function(
+    'document',
+    'window',
+    [
+      withEngine ? engineSource : '',
+      withStudio ? uiSource : '',
+      clientSource,
+      'return globalThis.__agyAuroraClient;'
+    ].filter(Boolean).join('\n;\n')
+  );
+  const api = factory(dom.doc, dom.win);
+  assert.ok(api, 'the client attaches __agyAuroraClient');
+
+  // Record every engine the window creates so a duplicate is impossible to miss.
+  const engineFactory = globalThis.__agyWallpaperEngine;
+  if (withEngine && engineFactory) {
+    const realCreate = engineFactory.createWallpaperEngine;
+    engineFactory.createWallpaperEngine = options => {
+      const instance = realCreate(options);
+      engineInstances.push(instance);
+      return instance;
+    };
+  }
+
+  const rawBoot = api.boot;
+  api.boot = (config = {}) => rawBoot({ window: dom.win, document: dom.doc, ...config });
+  const boot = api.boot;
+
+  /** Every element under the overlay, flattened. */
+  const overlayNodes = () => {
+    const wrap = dom.doc.getElementById('agy-aurora-panel-overlay');
+    if (!wrap) return [];
+    return [...wrap.walk()];
+  };
+  const byKey = key => overlayNodes().find(node => node.dataset?.key === key) || null;
+
+  return { api, boot, dom, calls, fakeFetch, engineInstances, overlayNodes, byKey };
+}
+
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
+
+const BOOT_CONFIG = {
+  apiBase: 'http://127.0.0.1:4444/api/wallpaper',
+  token: 'studio-token',
+  studioUrl: 'http://127.0.0.1:4444/',
+  pollMs: 0
+};
 
 // --- tests ---------------------------------------------------------------
 
@@ -398,7 +155,6 @@ describe('aurora client module surface', () => {
     assert.equal(api.NAV_BTN_ID, 'agy-aurora-nav-btn');
     assert.equal(api.OVERLAY_ID, 'agy-aurora-panel-overlay');
     assert.equal(api.CHANGE_EVENT, 'agy-aurora-changed');
-    // Nothing outside the `agyAurora` / `agy-aurora` namespace is defined.
     assert.equal(globalThis.__agyAuroraDispose !== undefined, true);
   });
 
@@ -408,13 +164,19 @@ describe('aurora client module surface', () => {
     assert.equal(globalThis.__agyAuroraClient.createAuroraClient !== globalThis.__agyWallpaperEngine.createWallpaperEngine, true);
     assert.equal(typeof api.createAuroraClient, 'function');
   });
+
+  test('the injected Studio UI attaches its own namespace', () => {
+    loadClient({ withStudio: true });
+    assert.equal(typeof globalThis.__agyWallpaperStudio.mount, 'function');
+    assert.equal(typeof globalThis.__agyWallpaperStudio.createStudioController, 'function');
+  });
 });
 
 describe('sidebar navigation entry', () => {
   test('mounts under the plugins row as a native-looking item', async () => {
     const { api, dom } = loadClient();
     const { nav, plugins } = buildSidebar(dom);
-    api.boot({ apiBase: 'http://127.0.0.1:4444/api/wallpaper', token: 'tok', pollMs: 0 });
+    api.boot(BOOT_CONFIG);
     await tick(20);
 
     const btn = dom.doc.getElementById('agy-aurora-nav-btn');
@@ -422,7 +184,6 @@ describe('sidebar navigation entry', () => {
     assert.equal(btn.getAttribute('data-testid'), 'agy-aurora-nav-btn');
     assert.equal(btn.getAttribute('role'), 'button');
     assert.match(String(btn.textContent || '').concat(btn.children.map(c => c.textContent).join('')), /极光炫影/);
-    // Nearest preceding sibling of the button is the plugins row.
     const at = nav.children.indexOf(btn);
     assert.ok(at > 0, 'the button lives inside the sidebar nav');
     assert.equal(nav.children[at], btn);
@@ -432,7 +193,7 @@ describe('sidebar navigation entry', () => {
 
   test('mounts late once the sidebar appears', async () => {
     const { api, dom } = loadClient();
-    api.boot({ apiBase: 'http://127.0.0.1:4444/api/wallpaper', token: 'tok', pollMs: 0 });
+    api.boot(BOOT_CONFIG);
     await tick(10);
     assert.equal(dom.doc.getElementById('agy-aurora-nav-btn'), null, 'nothing to mount onto yet');
     buildSidebar(dom);
@@ -445,7 +206,7 @@ describe('sidebar navigation entry', () => {
   test('dispose removes the button, overlay and injected style', async () => {
     const { api, dom } = loadClient();
     buildSidebar(dom);
-    api.boot({ apiBase: 'http://127.0.0.1:4444/api/wallpaper', token: 'tok', pollMs: 0 });
+    api.boot(BOOT_CONFIG);
     await tick(20);
     assert.ok(dom.doc.getElementById('agy-aurora-nav-btn'));
     api.dispose();
@@ -455,64 +216,119 @@ describe('sidebar navigation entry', () => {
   });
 });
 
-describe('Studio overlay', () => {
-  test('toggling opens an iframe pointing at ?embed=1 and mutes the preview', async () => {
-    const { api, dom } = loadClient();
+describe('Studio overlay is native DOM (no iframe)', () => {
+  test('opening mounts the real Studio UI into the panel body', async () => {
+    const { api, dom, overlayNodes } = loadClient();
     buildSidebar(dom);
-    api.boot({
-      apiBase: 'http://127.0.0.1:4444/api/wallpaper',
-      token: 'studio-token',
-      studioUrl: 'http://127.0.0.1:4444/',
-      pollMs: 0
-    });
+    api.boot(BOOT_CONFIG);
     await tick(20);
 
     const btn = dom.doc.getElementById('agy-aurora-nav-btn');
     btn.dispatchEvent({ type: 'click' });
-    await tick(10);
+    await tick(20);
 
     const overlay = dom.doc.getElementById('agy-aurora-panel-overlay');
     assert.ok(overlay, 'the overlay is mounted');
     assert.equal(overlay.hidden, false);
     assert.equal(btn.getAttribute('data-agy-aurora-active'), 'on');
 
-    const frame = overlay.children[0];
-    assert.equal(frame.tagName, 'IFRAME');
-    const src = String(frame.getAttribute('src'));
-    assert.match(src, /^http:\/\/127\.0\.0\.1:4444\//);
-    assert.match(src, /token=studio-token/);
-    assert.match(src, /embed=1/, 'the embedded Studio is told to mute its preview');
+    const body = overlay.children[0];
+    assert.ok(body, 'the overlay has a body');
+    assert.equal(body.classList.contains('agy-aurora-overlay-body'), true);
+    assert.equal(body.getAttribute('data-testid'), 'agy-aurora-panel-overlay-body');
+
+    // The blank white rectangle was an iframe blocked by X-Frame-Options.
+    assert.equal(overlayNodes().some(n => n.tagName === 'IFRAME'), false, 'ZERO iframes inside the panel');
+    assert.equal(overlay.querySelector('iframe'), null);
+    assert.equal(api.getStatus().studioMounted, true);
+
+    // The genuine Studio UI is now live in this document.
+    const studio = body.querySelector('.wp-studio');
+    assert.ok(studio, 'the Studio root is mounted as DOM');
+    assert.equal(studio.getAttribute('data-agy-aurora-overlay'), 'on', 'glass overlay styling is armed');
+    assert.ok(body.querySelector('.wp-pane'), 'real Studio panes rendered');
     api.dispose();
   });
 
-  test('Escape closes it, and the next click re-opens it', async () => {
+  test('the panel never renders a blank frame while it mounts', async () => {
     const { api, dom } = loadClient();
     buildSidebar(dom);
-    api.boot({ apiBase: 'http://127.0.0.1:4444/api/wallpaper', token: 'tok', studioUrl: 'http://127.0.0.1:4444/', pollMs: 0 });
+    // Guard the regression at the source level too: no frame element at all.
+    assert.equal(/agy-aurora-overlay-frame/.test(clientSource), false, 'the iframe class is gone');
+    assert.equal(/createElement\('iframe'\)/.test(clientSource), false, 'the client never creates an iframe');
+    api.boot(BOOT_CONFIG);
     await tick(20);
     dom.doc.getElementById('agy-aurora-nav-btn').dispatchEvent({ type: 'click' });
-    await tick(5);
+    await tick(20);
+    const style = dom.doc.getElementById('agy-aurora-client-style');
+    assert.match(style.textContent, /agy-aurora-overlay-body/);
+    assert.match(style.textContent, /backdrop-filter: blur\(14px\)/);
+    assert.equal(/agy-aurora-overlay-frame/.test(style.textContent), false);
+    // The overlay is dark glass, never a white plate.
+    assert.equal(/background:\s*#fff/i.test(style.textContent), false);
+    api.dispose();
+  });
+
+  test('the panel hides itself when the engine takes the window in place', async () => {
+    const { api, dom } = loadClient();
+    buildSidebar(dom);
+    api.boot(BOOT_CONFIG);
+    await tick(20);
+    const style = dom.doc.getElementById('agy-aurora-client-style');
+    assert.match(style.textContent, /html\[data-agy-wp-web-interactive="on"\] #agy-aurora-panel-overlay\s*\{\s*display:\s*none !important/);
+    api.dispose();
+  });
+
+  test('Escape closes it, and the next click re-opens it without a second mount', async () => {
+    const { api, dom } = loadClient();
+    buildSidebar(dom);
+    api.boot(BOOT_CONFIG);
+    await tick(20);
+    dom.doc.getElementById('agy-aurora-nav-btn').dispatchEvent({ type: 'click' });
+    await tick(20);
     const overlay = dom.doc.getElementById('agy-aurora-panel-overlay');
     assert.equal(overlay.hidden, false);
+    const mounted = overlay.children[0].children.length;
+    assert.ok(mounted > 0);
 
     dom.doc.dispatchEvent({ type: 'keydown', key: 'Escape' });
-    await tick(5);
+    await tick(10);
     assert.equal(overlay.hidden, true);
-    assert.equal(overlay.children[0].getAttribute('src'), 'about:blank', 'the frame stops loading while hidden');
+    // The Studio stays mounted: closing is a hide, not a teardown, so reopening
+    // is instant and keeps the user's scroll position and filters.
+    assert.equal(overlay.children[0].children.length, mounted);
 
     dom.doc.getElementById('agy-aurora-nav-btn').dispatchEvent({ type: 'click' });
-    await tick(5);
+    await tick(10);
     assert.equal(overlay.hidden, false);
+    assert.equal(overlay.children[0].children.length, mounted, 'no duplicate Studio root');
+    api.dispose();
+  });
+
+  test('re-opening re-reads state instead of showing a stale panel', async () => {
+    const { api, dom, calls } = loadClient();
+    buildSidebar(dom);
+    api.boot(BOOT_CONFIG);
+    await tick(20);
+    dom.doc.getElementById('agy-aurora-nav-btn').dispatchEvent({ type: 'click' });
+    await tick(20);
+    const before = calls.filter(c => String(c.url).endsWith('/state')).length;
+    dom.doc.dispatchEvent({ type: 'keydown', key: 'Escape' });
+    await tick(10);
+    dom.doc.getElementById('agy-aurora-nav-btn').dispatchEvent({ type: 'click' });
+    await tick(20);
+    const after = calls.filter(c => String(c.url).endsWith('/state')).length;
+    assert.ok(after > before, 'opening the panel refreshes it');
     api.dispose();
   });
 
   test('Escape is left alone while a web backdrop is interactive', async () => {
     const { api, dom } = loadClient();
     buildSidebar(dom);
-    api.boot({ apiBase: 'http://127.0.0.1:4444/api/wallpaper', token: 'tok', studioUrl: 'http://127.0.0.1:4444/', pollMs: 0 });
+    api.boot(BOOT_CONFIG);
     await tick(20);
     dom.doc.getElementById('agy-aurora-nav-btn').dispatchEvent({ type: 'click' });
-    await tick(5);
+    await tick(20);
     dom.documentElement.setAttribute('data-agy-wp-web-interactive', 'on');
     const overlay = dom.doc.getElementById('agy-aurora-panel-overlay');
     dom.doc.dispatchEvent({ type: 'keydown', key: 'Escape' });
@@ -524,10 +340,10 @@ describe('Studio overlay', () => {
   test('clicking another sidebar entry closes the overlay', async () => {
     const { api, dom } = loadClient();
     const { newChat } = buildSidebar(dom);
-    api.boot({ apiBase: 'http://127.0.0.1:4444/api/wallpaper', token: 'tok', studioUrl: 'http://127.0.0.1:4444/', pollMs: 0 });
+    api.boot(BOOT_CONFIG);
     await tick(20);
     dom.doc.getElementById('agy-aurora-nav-btn').dispatchEvent({ type: 'click' });
-    await tick(5);
+    await tick(20);
     const overlay = dom.doc.getElementById('agy-aurora-panel-overlay');
     assert.equal(overlay.hidden, false);
 
@@ -540,12 +356,121 @@ describe('Studio overlay', () => {
   test('the overlay never covers the sidebar', async () => {
     const { api, dom } = loadClient();
     buildSidebar(dom);
-    api.boot({ apiBase: 'http://127.0.0.1:4444/api/wallpaper', token: 'tok', studioUrl: 'http://127.0.0.1:4444/', pollMs: 0 });
+    api.boot(BOOT_CONFIG);
     await tick(20);
     dom.doc.getElementById('agy-aurora-nav-btn').dispatchEvent({ type: 'click' });
-    await tick(5);
+    await tick(20);
     const overlay = dom.doc.getElementById('agy-aurora-panel-overlay');
     assert.equal(overlay.style.getPropertyValue('--agy-aurora-overlay-left'), '264px');
+    api.dispose();
+  });
+});
+
+describe('the native panel drives the host engine', () => {
+  test('exactly one WallpaperEngine exists: the host window owns it', async () => {
+    const { api, dom, engineInstances } = loadClient();
+    buildSidebar(dom);
+    api.boot(BOOT_CONFIG);
+    await tick(20);
+    dom.doc.getElementById('agy-aurora-nav-btn').dispatchEvent({ type: 'click' });
+    await tick(30);
+    assert.equal(engineInstances.length, 1, 'noBackdropEngine created ZERO duplicates');
+    api.dispose();
+  });
+
+  test('the cinema HUD button reaches the live main-window engine', async () => {
+    const { api, dom, byKey, engineInstances } = loadClient();
+    buildSidebar(dom);
+    api.boot(BOOT_CONFIG);
+    await tick(20);
+    dom.doc.getElementById('agy-aurora-nav-btn').dispatchEvent({ type: 'click' });
+    await tick(30);
+
+    const sawHud = [];
+    engineInstances[0].showCinemaHud = value => { sawHud.push(value); return true; };
+    const button = byKey('cinema-hud');
+    assert.ok(button, 'the 🎬 进度条 button is rendered');
+    button.dispatchEvent({ type: 'click' });
+    await tick(20);
+    assert.deepEqual(sawHud, [true], 'the host engine opened its HUD');
+    api.dispose();
+  });
+
+  test('web controls reach the live engine, and in-place fullscreen closes the panel first', async () => {
+    const state = { ...SAMPLE_STATE, backdropMode: 'web', webUrl: 'https://example.com/video', enabled: true };
+    const { api, dom, byKey, engineInstances } = loadClient({ state });
+    buildSidebar(dom);
+    api.boot(BOOT_CONFIG);
+    await tick(20);
+    dom.doc.getElementById('agy-aurora-nav-btn').dispatchEvent({ type: 'click' });
+    await tick(30);
+
+    const engine = engineInstances[0];
+    const seen = [];
+    engine.setWebInteractive = value => { seen.push(['interactive', value]); return value; };
+    engine.reloadWeb = () => { seen.push(['reload']); return true; };
+
+    const reload = byKey('web-reload');
+    assert.ok(reload, 'the ↻ 刷新 button is rendered');
+    reload.dispatchEvent({ type: 'click' });
+    await tick(20);
+    assert.deepEqual(seen, [['reload']], '↻ 刷新 reloads the real web backdrop');
+
+    const overlay = dom.doc.getElementById('agy-aurora-panel-overlay');
+    assert.equal(overlay.hidden, false);
+    const interact = byKey('web-interact');
+    assert.ok(interact, 'the ⛶ 原地全屏操控 button is rendered');
+    interact.dispatchEvent({ type: 'click' });
+    await tick(20);
+    assert.deepEqual(seen.at(-1), ['interactive', true], 'the host engine took the window');
+    assert.equal(overlay.hidden, true, 'the glass panel got out of the way first');
+    api.dispose();
+  });
+
+  test('focusing a hotkey field suspends the host engine key handler', async () => {
+    const { api, dom, byKey, engineInstances } = loadClient();
+    buildSidebar(dom);
+    api.boot(BOOT_CONFIG);
+    await tick(20);
+    dom.doc.getElementById('agy-aurora-nav-btn').dispatchEvent({ type: 'click' });
+    await tick(30);
+
+    const engine = engineInstances[0];
+    const seen = [];
+    engine.setHotkeyRecording = value => { seen.push(value); };
+
+    const input = byKey('hotkey-togglePause');
+    assert.ok(input, 'a hotkey recorder is rendered');
+    input.dispatchEvent({ type: 'focus' });
+    assert.deepEqual(seen, [true], 'recording starts on the host engine');
+    input.dispatchEvent({ type: 'blur' });
+    assert.deepEqual(seen, [true, false], 'and stops when the field loses focus');
+    api.dispose();
+  });
+
+  test('a panel mutation pushes the new state into the host engine in the same tick', async () => {
+    const { api, dom, byKey, engineInstances } = loadClient();
+    buildSidebar(dom);
+    api.boot(BOOT_CONFIG);
+    await tick(20);
+    dom.doc.getElementById('agy-aurora-nav-btn').dispatchEvent({ type: 'click' });
+    await tick(30);
+
+    const engine = engineInstances[0];
+    const applied = [];
+    const realApply = engine.applyState;
+    engine.applyState = next => {
+      applied.push({ items: Array.isArray(next?.items) ? next.items.length : -1, activeId: next?.activeId });
+      return realApply(next);
+    };
+
+    const pause = byKey('pause');
+    assert.ok(pause, 'the pause control is rendered');
+    pause.dispatchEvent({ type: 'click' });
+    await tick(40);
+    assert.ok(applied.length > 0, 'onStateSync reached the live engine');
+    assert.equal(applied.at(-1).items, 1);
+    assert.equal(applied.at(-1).activeId, 'wp_aaaaaaaaaaaaaaaa');
     api.dispose();
   });
 });
@@ -554,9 +479,9 @@ describe('state and control sync', () => {
   test('boots from the Studio API with the scoped token header', async () => {
     const { api, dom, calls } = loadClient();
     buildSidebar(dom);
-    api.boot({ apiBase: 'http://127.0.0.1:4444/api/wallpaper', token: 'scoped-1', pollMs: 0 });
+    api.boot({ ...BOOT_CONFIG, token: 'scoped-1' });
     await tick(30);
-    const stateCall = calls.find(c => c.url.endsWith('/state'));
+    const stateCall = calls.find(c => String(c.url).endsWith('/state'));
     assert.ok(stateCall, 'the client fetched /state');
     assert.equal(stateCall.init.headers['x-agy-sidecar-token'], 'scoped-1');
     assert.equal(stateCall.init.mode, 'cors');
@@ -569,7 +494,7 @@ describe('state and control sync', () => {
   test('relative media URLs are rebased onto the Studio origin', async () => {
     const { api, dom } = loadClient();
     buildSidebar(dom);
-    api.boot({ apiBase: 'http://127.0.0.1:4444/api/wallpaper', token: 'tok', pollMs: 0 });
+    api.boot(BOOT_CONFIG);
     await tick(30);
     const state = api.getState();
     assert.equal(state.items[0].mediaUrl, 'http://127.0.0.1:4444/api/wallpaper/media/wp_aaaaaaaaaaaaaaaa?wt=1');
@@ -579,12 +504,12 @@ describe('state and control sync', () => {
   test('a change event re-reads state instead of guessing', async () => {
     const { api, dom, calls } = loadClient();
     buildSidebar(dom);
-    api.boot({ apiBase: 'http://127.0.0.1:4444/api/wallpaper', token: 'tok', pollMs: 0 });
+    api.boot(BOOT_CONFIG);
     await tick(30);
-    const before = calls.filter(c => c.url.endsWith('/state')).length;
+    const before = calls.filter(c => String(c.url).endsWith('/state')).length;
     dom.win.dispatchEvent({ type: 'agy-aurora-changed' });
     await tick(30);
-    const after = calls.filter(c => c.url.endsWith('/state')).length;
+    const after = calls.filter(c => String(c.url).endsWith('/state')).length;
     assert.equal(after, before + 1);
     api.dispose();
   });
@@ -592,7 +517,7 @@ describe('state and control sync', () => {
   test('a pushed state is applied without a round trip', async () => {
     const { api, dom, calls } = loadClient();
     buildSidebar(dom);
-    api.boot({ apiBase: 'http://127.0.0.1:4444/api/wallpaper', token: 'tok', pollMs: 0 });
+    api.boot(BOOT_CONFIG);
     await tick(30);
     const before = calls.length;
     dom.win.dispatchEvent({
@@ -609,18 +534,17 @@ describe('state and control sync', () => {
   test('engine control changes are debounced into one /config write', async () => {
     const { api, dom, calls } = loadClient();
     buildSidebar(dom);
-    api.boot({ apiBase: 'http://127.0.0.1:4444/api/wallpaper', token: 'tok', pollMs: 0 });
+    api.boot(BOOT_CONFIG);
     await tick(30);
     assert.equal(api.getStatus().engineMounted, true, 'the client mounted the real engine');
 
-    // A volume drag emits a burst of onControlChange patches.
     api.pushControl({ volume: 0.31 });
     api.pushControl({ volume: 0.52 });
     api.pushControl({ volume: 0.73, muted: false });
     await tick(40);
-    const beforeFlush = calls.filter(c => c.url.endsWith('/config')).length;
+    const beforeFlush = calls.filter(c => String(c.url).endsWith('/config')).length;
     await tick(200);
-    const configCalls = calls.filter(c => c.url.endsWith('/config'));
+    const configCalls = calls.filter(c => String(c.url).endsWith('/config'));
     assert.equal(configCalls.length, beforeFlush + 1, 'a burst collapses into one write');
     const body = JSON.parse(String(configCalls.at(-1).init.body));
     assert.deepEqual(body.patch, { volume: 0.73, muted: false }, 'the last value in the burst wins');
@@ -630,11 +554,11 @@ describe('state and control sync', () => {
   test('out-of-range control values are clamped before they reach the server', async () => {
     const { api, dom, calls } = loadClient();
     buildSidebar(dom);
-    api.boot({ apiBase: 'http://127.0.0.1:4444/api/wallpaper', token: 'tok', pollMs: 0 });
+    api.boot(BOOT_CONFIG);
     await tick(30);
     api.pushControl({ volume: 4, playbackRate: 99 });
     await tick(220);
-    const body = JSON.parse(String(calls.filter(c => c.url.endsWith('/config')).at(-1).init.body));
+    const body = JSON.parse(String(calls.filter(c => String(c.url).endsWith('/config')).at(-1).init.body));
     assert.equal(body.patch.volume, 1);
     assert.equal(body.patch.playbackRate, 2);
     api.dispose();
@@ -643,9 +567,8 @@ describe('state and control sync', () => {
   test('the four global hotkey actions are the only ones forwarded', async () => {
     const { api, dom } = loadClient();
     buildSidebar(dom);
-    api.boot({ apiBase: 'http://127.0.0.1:4444/api/wallpaper', token: 'tok', pollMs: 0 });
+    api.boot(BOOT_CONFIG);
     await tick(30);
-    // `pushControl` ignores patch keys the API does not accept.
     api.pushControl({ seek: 12, hud: true });
     await tick(220);
     assert.equal(typeof api.pushControl, 'function');
@@ -655,34 +578,35 @@ describe('state and control sync', () => {
   test('hotkey actions reach the API with the right routes', async () => {
     const { api, dom, calls } = loadClient();
     buildSidebar(dom);
-    api.boot({ apiBase: 'http://127.0.0.1:4444/api/wallpaper', token: 'tok', pollMs: 0 });
+    api.boot(BOOT_CONFIG);
     await tick(30);
 
-    // Dispatch the engine's hotkeys the same way the browser would.
     const key = overrides => dom.doc.dispatchEvent({ type: 'keydown', code: overrides.code, key: overrides.key, altKey: true, ...overrides });
     key({ code: 'Digit2', key: '2' }); // nextWallpaper
     await tick(60);
-    assert.ok(calls.some(c => c.url.endsWith('/step') && /"direction":"next"/.test(String(c.init.body))), 'next goes to /step');
+    assert.ok(calls.some(c => String(c.url).endsWith('/step') && /"direction":"next"/.test(String(c.init.body))), 'next goes to /step');
 
     key({ code: 'Digit3', key: '3' }); // prevWallpaper
     await tick(60);
-    assert.ok(calls.some(c => c.url.endsWith('/step') && /"direction":"prev"/.test(String(c.init.body))), 'prev goes to /step');
+    assert.ok(calls.some(c => String(c.url).endsWith('/step') && /"direction":"prev"/.test(String(c.init.body))), 'prev goes to /step');
 
     key({ code: 'Digit9', key: '9' }); // toggleStop
     await tick(60);
-    assert.ok(calls.some(c => c.url.endsWith('/config') && /"enabled":false/.test(String(c.init.body))), 'toggleStop flips enabled');
+    assert.ok(calls.some(c => String(c.url).endsWith('/config') && /"enabled":false/.test(String(c.init.body))), 'toggleStop flips enabled');
 
     key({ code: 'KeyB', key: 'b' }); // toggleMode
     await tick(60);
-    assert.ok(calls.some(c => c.url.endsWith('/web') && /"mode":"web"/.test(String(c.init.body))), 'toggleMode switches the backdrop');
+    assert.ok(calls.some(c => String(c.url).endsWith('/web') && /"mode":"web"/.test(String(c.init.body))), 'toggleMode switches the backdrop');
     api.dispose();
   });
 
   test('a 401 is reported without throwing', async () => {
     const { api, dom } = loadClient();
     buildSidebar(dom);
-    dom.win.fetch = () => Promise.resolve(jsonResponse({ ok: false, error: 'Unauthorized' }, 401));
-    api.boot({ apiBase: 'http://127.0.0.1:4444/api/wallpaper', token: 'stale', pollMs: 0 });
+    dom.win.fetch = url => (String(url).endsWith('/state')
+      ? Promise.resolve(jsonResponse({ ok: false, error: 'Unauthorized' }, 401))
+      : Promise.resolve(jsonResponse({ ok: true })));
+    api.boot({ ...BOOT_CONFIG, token: 'stale' });
     await tick(30);
     assert.equal(api.getStatus().lastError, 'unauthorized');
     assert.equal(api.getState(), null);
@@ -693,7 +617,7 @@ describe('state and control sync', () => {
     const { api, dom } = loadClient();
     buildSidebar(dom);
     dom.win.fetch = () => Promise.reject(new Error('ECONNREFUSED'));
-    api.boot({ apiBase: 'http://127.0.0.1:4444/api/wallpaper', token: 'tok', pollMs: 0 });
+    api.boot({ ...BOOT_CONFIG, token: 'tok' });
     await tick(30);
     assert.match(api.getStatus().lastError, /ECONNREFUSED/);
     api.dispose();
@@ -702,19 +626,38 @@ describe('state and control sync', () => {
   test('boot() twice reuses the live instance and refreshes the token', async () => {
     const { api, dom, calls } = loadClient();
     buildSidebar(dom);
-    api.boot({ apiBase: 'http://127.0.0.1:4444/api/wallpaper', token: 'first-token', pollMs: 0 });
+    api.boot({ ...BOOT_CONFIG, token: 'first-token' });
     await tick(30);
     const navCount = dom.body.querySelectorAll('#agy-aurora-nav-btn').length;
-    api.boot({ apiBase: 'http://127.0.0.1:4444/api/wallpaper', token: 'second-token', pollMs: 0 });
+    api.boot({ ...BOOT_CONFIG, token: 'second-token' });
     await tick(30);
     assert.equal(dom.body.querySelectorAll('#agy-aurora-nav-btn').length, navCount, 'no duplicate button');
-    const last = calls.filter(c => c.url.endsWith('/state')).at(-1);
-    assert.equal(last.init.headers['x-agy-sidecar-token'], 'second-token', 'only the last boot was made on stale token');
+    const last = calls.filter(c => String(c.url).endsWith('/state')).at(-1);
+    assert.equal(last.init.headers['x-agy-sidecar-token'], 'second-token', 'the rotated token is in use');
+    api.dispose();
+  });
+
+  test('a rotated token rebuilds a mounted panel so it keeps authenticating', async () => {
+    const { api, dom, calls } = loadClient();
+    buildSidebar(dom);
+    api.boot({ ...BOOT_CONFIG, token: 'first-token' });
+    await tick(20);
+    dom.doc.getElementById('agy-aurora-nav-btn').dispatchEvent({ type: 'click' });
+    await tick(30);
+    const overlay = dom.doc.getElementById('agy-aurora-panel-overlay');
+    assert.equal(overlay.children[0].children.length > 0, true);
+
+    api.boot({ ...BOOT_CONFIG, token: 'rotated-token' });
+    await tick(40);
+    const last = calls.filter(c => String(c.url).endsWith('/state')).at(-1);
+    assert.equal(last.init.headers['x-agy-sidecar-token'], 'rotated-token');
+    assert.equal(overlay.children[0].children.length > 0, true, 'the panel is still mounted');
+    assert.equal(overlay.querySelector('.wp-studio') !== null, true);
     api.dispose();
   });
 });
 
-describe('client isolation', () => {
+describe('client isolation and teardown', () => {
   test('the client script defines nothing else globally', async () => {
     const { api } = loadClient();
     assert.equal(typeof api.getStatus, 'function');
@@ -722,10 +665,40 @@ describe('client isolation', () => {
     assert.equal(globalThis.__agyAuroraDispose !== undefined, true);
   });
 
+  test('dispose tears the Studio down with no leaked listeners or timers', async () => {
+    const { api, dom, engineInstances } = loadClient();
+    buildSidebar(dom);
+    api.boot(BOOT_CONFIG);
+    await tick(20);
+    dom.doc.getElementById('agy-aurora-nav-btn').dispatchEvent({ type: 'click' });
+    await tick(30);
+    assert.equal(engineInstances.length, 1);
+    assert.ok(dom.listenerCount() > 0 && dom.listenerCount() < 400, 'listeners are bounded while mounted');
+
+    const engine = engineInstances[0];
+    let engineDisposed = false;
+    const realDispose = engine.dispose;
+    engine.dispose = () => { engineDisposed = true; return realDispose(); };
+
+    api.dispose();
+    assert.equal(engineDisposed, true, 'the host engine is released');
+    assert.equal(dom.doc.getElementById('agy-aurora-panel-overlay'), null);
+    assert.equal(dom.doc.getElementById('agy-aurora-client-style'), null);
+    assert.equal(dom.doc.getElementById('agy-wallpaper-studio-style'), null, 'the Studio stylesheet is gone');
+    assert.equal(api.getStatus().disposed, true);
+  });
+
+  test('a second dispose is a no-op', async () => {
+    const { api } = loadClient();
+    api.dispose();
+    api.dispose();
+    assert.equal(api.getStatus().booted, false);
+  });
+
   test('the injected stylesheet is scoped to the aurora namespace', async () => {
     const { api, dom } = loadClient();
     buildSidebar(dom);
-    api.boot({ apiBase: 'http://127.0.0.1:4444/api/wallpaper', token: 'tok', pollMs: 0 });
+    api.boot(BOOT_CONFIG);
     await tick(20);
     const style = dom.doc.getElementById('agy-aurora-client-style');
     assert.ok(style, 'a style element is injected');

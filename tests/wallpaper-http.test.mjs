@@ -71,6 +71,7 @@ describe('studio page', () => {
     const res = await fetch(`${baseUrl}/?token=${encodeURIComponent(MASTER_TOKEN)}`);
     assert.equal(res.status, 200);
     assert.match(res.headers.get('content-type'), /text\/html/);
+    // A plain browser tab is still frame-protected the way it always was.
     assert.equal(res.headers.get('x-frame-options'), 'SAMEORIGIN');
 
     const html = await res.text();
@@ -78,6 +79,14 @@ describe('studio page', () => {
     assert.match(html, /id="agy-wallpaper-boot"/);
     assert.match(html, /\/api\/wallpaper\/assets\/engine\.js\?wt=/);
     assert.match(html, /\/api\/wallpaper\/assets\/ui\.js\?wt=/);
+  });
+
+  test('?embed=1 drops X-Frame-Options so a renderer cannot be blocked', async () => {
+    const res = await fetch(`${baseUrl}/?token=${encodeURIComponent(MASTER_TOKEN)}&embed=1`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('x-frame-options'), null, 'no frame-ancestors block for an embed');
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(res.headers.get('cross-origin-resource-policy'), 'same-origin');
   });
 
   test('serves the identical Studio at /wallpaper for compatibility', async () => {
@@ -477,3 +486,89 @@ describe('control routes', () => {
     assert.equal(handled, false, 'the handler declines paths it does not own');
   });
 });
+
+// --- renderer CORS preflight ---------------------------------------------
+//
+// The host window is a `vscode-file://` / `file://` / `null` document, so it is
+// never same-origin with this loopback server. Every mutation it makes is
+// preflighted; a preflight that does not advertise the method or the upload
+// headers makes Chromium drop the real request — which is what left the panel
+// blank and the library empty.
+
+describe('renderer preflight', () => {
+  const RENDERER_ORIGINS = ['vscode-file://vscode-app', 'file://', 'null', 'http://127.0.0.1:9999', 'http://localhost:3000'];
+
+  const preflight = (path, origin, method = 'POST') => fetch(`${baseUrl}${path}`, {
+    method: 'OPTIONS',
+    headers: {
+      origin,
+      'access-control-request-method': method,
+      'access-control-request-headers': 'content-type,x-agy-sidecar-token,x-wp-filename,x-wp-mime'
+    }
+  });
+
+  for (const origin of RENDERER_ORIGINS) {
+    test(`OPTIONS from ${origin} returns 204 with every method and header`, async () => {
+      for (const [path, method] of [
+        ['/api/wallpaper/import', 'POST'],
+        ['/api/wallpaper/item/wp_aaaaaaaaaaaaaaaa', 'PATCH'],
+        ['/api/wallpaper/item/wp_aaaaaaaaaaaaaaaa', 'DELETE'],
+        ['/api/wallpaper/config', 'POST'],
+        ['/api/wallpaper/state', 'GET']
+      ]) {
+        const res = await preflight(path, origin, method);
+        assert.equal(res.status, 204, `${method} ${path} preflights from ${origin}`);
+        assert.equal(res.headers.get('access-control-allow-origin'), origin);
+        assert.equal(res.headers.get('vary'), 'Origin');
+        assert.equal(res.headers.get('access-control-allow-credentials'), 'false');
+        const methods = String(res.headers.get('access-control-allow-methods'));
+        for (const verb of ['GET', 'HEAD', 'POST', 'PATCH', 'DELETE', 'OPTIONS']) {
+          assert.match(methods, new RegExp(`\\b${verb}\\b`), `${verb} is advertised`);
+        }
+        const headers = String(res.headers.get('access-control-allow-headers')).toLowerCase();
+        for (const name of ['content-type', 'x-agy-sidecar-token', 'x-sidecar-token', 'x-wp-filename', 'x-wp-mime', 'x-wp-label', 'x-wp-width', 'x-wp-height', 'x-wp-duration', 'x-wp-activate', 'x-wp-slot']) {
+          assert.ok(headers.includes(name), `${name} is allowed`);
+        }
+        await res.text();
+      }
+    });
+  }
+
+  test('an exposed-header list covers range streaming', async () => {
+    const res = await preflight('/api/wallpaper/state', 'vscode-file://vscode-app', 'GET');
+    const exposed = String(res.headers.get('access-control-expose-headers')).toLowerCase();
+    assert.ok(exposed.includes('content-type'));
+    assert.ok(exposed.includes('content-range'));
+    await res.text();
+  });
+
+  test('a preflight from a hostile origin is still 403, with no CORS grant', async () => {
+    const res = await preflight('/api/wallpaper/import', 'https://evil.example', 'POST');
+    assert.equal(res.status, 403);
+    assert.equal(res.headers.get('access-control-allow-origin'), null);
+    await res.text();
+  });
+
+  test('a preflight needs no token, but the real request still does', async () => {
+    assert.equal((await preflight('/api/wallpaper/config', 'vscode-file://vscode-app')).status, 204);
+    const real = await fetch(`${baseUrl}/api/wallpaper/config`, {
+      method: 'POST',
+      headers: { origin: 'vscode-file://vscode-app', 'content-type': 'application/json' },
+      body: JSON.stringify({ patch: { dimOpacity: 0.4 } })
+    });
+    assert.equal(real.status, 401, 'the token is still mandatory');
+  });
+
+  test('a successful renderer request echoes the CORS grant and methods', async () => {
+    const res = await fetch(`${baseUrl}/api/wallpaper/config`, {
+      method: 'POST',
+      headers: { ...jsonAuthHeaders, origin: 'vscode-file://vscode-app' },
+      body: JSON.stringify({ patch: { dimOpacity: 0.4 } })
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('access-control-allow-origin'), 'vscode-file://vscode-app');
+    assert.match(String(res.headers.get('access-control-allow-methods')), /PATCH/);
+    assert.match(String(res.headers.get('access-control-allow-headers')), /x-wp-slot/i);
+  });
+});
+

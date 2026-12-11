@@ -57,7 +57,7 @@ function envFlag(env, name) {
   return /^(?:1|true|yes|on)$/i.test(raw.trim());
 }
 
-/** Read the two scripts injected into the host window. */
+/** Read the scripts injected into the host window (engine → Studio UI → client). */
 function readInjectables() {
   const read = name => {
     try {
@@ -67,8 +67,18 @@ function readInjectables() {
     }
   };
   const engine = read('wallpaper-engine.js');
+  // The Studio UI is injected too: the host panel mounts it as native DOM, so it
+  // must already be defined in the window before `aurora-client.js` boots.
+  const studio = read('wallpaper-ui.js');
   const client = read('aurora-client.js');
-  return { engine, client, source: engine && client ? `${engine}\n${client}` : '' };
+  const parts = [engine, studio, client].filter(Boolean);
+  // The client is mandatory; without it there is nothing to boot.
+  return {
+    engine,
+    studio,
+    client,
+    source: engine && studio && client ? `${parts.join('\n;\n')}\n;` : ''
+  };
 }
 
 /**

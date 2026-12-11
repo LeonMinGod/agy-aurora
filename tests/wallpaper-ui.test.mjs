@@ -1,0 +1,331 @@
+// AGY Aurora — Studio UI mount tests.
+//
+// `lib/wallpaper-ui.js` is the panel itself. These tests mount it the way
+// `aurora-client.js` does inside the host window — natively, cross-origin against
+// a loopback API, with no preview engine of its own — and check the three things
+// that made the overlay work:
+//
+//   1. a loopback `apiBase` is accepted (and a remote one is not),
+//   2. `noBackdropEngine` + `externalEngine` route every control to the host
+//      engine and create zero duplicates,
+//   3. `dispose()` leaves nothing behind.
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { createDomEnvironment } from './helpers/dom-stub.mjs';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const UI_PATH = join(ROOT, 'lib', 'wallpaper-ui.js');
+const ENGINE_PATH = join(ROOT, 'lib', 'wallpaper-engine.js');
+const LOOPBACK = 'http://127.0.0.1:4981/api/wallpaper';
+
+const ITEM = (n, type = 'video') => ({
+  id: `wp_${String(n).padStart(16, '0')}`,
+  label: `Item ${n}`,
+  mediaType: type,
+  mediaUrl: `/api/wallpaper/media/wp_${String(n).padStart(16, '0')}?wt=${n}`,
+  posterUrl: `/api/wallpaper/poster/wp_${String(n).padStart(16, '0')}?wt=${n}`
+});
+
+const STATE = {
+  ok: true,
+  items: [ITEM(1), ITEM(2, 'image'), ITEM(3)],
+  activeId: ITEM(1).id,
+  enabled: true,
+  muted: true,
+  volume: 0.5,
+  backdropMode: 'wallpaper',
+  webUrl: '',
+  hotkeys: {},
+  playlists: [{ id: 'pl_1', name: 'List one', itemIds: [ITEM(1).id] }],
+  triptychSlots: ['', '', ''],
+  history: []
+};
+
+let uiSource;
+let engineSource;
+
+/** Load the Studio into a fresh DOM and mount it on a container. */
+async function mountStudio(options = {}, { state = STATE } = {}) {
+  uiSource ??= await readFile(UI_PATH, 'utf8');
+  engineSource ??= await readFile(ENGINE_PATH, 'utf8');
+  const dom = createDomEnvironment();
+  const calls = [];
+  const engineInstances = [];
+
+  dom.win.fetch = (url, init = {}) => {
+    calls.push({ url: String(url), init });
+    const path = String(url).split('?')[0];
+    if (path.endsWith('/state')) return Promise.resolve(jsonOk(state));
+    if (/\/(config|step|web|select|slots|playlist|reorder|history\/clear|item\/[\w]+)$/.test(path)) {
+      return Promise.resolve(jsonOk(state));
+    }
+    return Promise.resolve(jsonOk({ ok: true }));
+  };
+
+  new Function('document', 'window', `${engineSource}\n;\n${uiSource}\n;return globalThis.__agyWallpaperStudio;`)(dom.doc, dom.win);
+  const studio = globalThis.__agyWallpaperStudio;
+
+  const realCreate = globalThis.__agyWallpaperEngine.createWallpaperEngine;
+  globalThis.__agyWallpaperEngine.createWallpaperEngine = cfg => {
+    const instance = realCreate(cfg);
+    engineInstances.push(instance);
+    return instance;
+  };
+
+  const container = dom.doc.createElement('div');
+  dom.body.appendChild(container);
+  const handle = studio.mount(container, { apiBase: LOOPBACK, token: 'tok', embed: true, ...options });
+  await handle.ready.catch(() => {});
+  await new Promise(resolve => setTimeout(resolve, 30));
+
+  const nodes = () => [...container.walk()];
+  const byKey = key => nodes().find(node => node.dataset?.key === key) || null;
+
+  return { dom, container, handle, studio, calls, engineInstances, nodes, byKey };
+}
+
+function jsonOk(data = {}) {
+  return { ok: true, status: 200, json: () => Promise.resolve(data), text: () => Promise.resolve(JSON.stringify(data)) };
+}
+
+const stubView = () => ({
+  /** One inert preview engine stand-in: records calls, does nothing else. */
+  calls: [],
+  applyState(state) { this.calls.push(['applyState', state?.activeId]); return Promise.resolve(); },
+  setWebInteractive(v) { this.calls.push(['setWebInteractive', v]); return v; },
+  reloadWeb() { this.calls.push(['reloadWeb']); return true; },
+  setHotkeyRecording(v) { this.calls.push(['setHotkeyRecording', v]); },
+  showCinemaHud(v) { this.calls.push(['showCinemaHud', v]); return true; },
+  dispose() { this.calls.push(['dispose']); }
+});
+
+describe('loopback apiBase support', () => {
+  test('an explicit loopback URL is accepted and every request is rebased onto it', async () => {
+    const { calls, container } = await mountStudio();
+    const stateCall = calls.find(c => String(c.url).endsWith('/state'));
+    assert.ok(stateCall, 'the Studio read state');
+    assert.equal(stateCall.url, `${LOOPBACK}/state`);
+    assert.equal(stateCall.init.mode, 'cors', 'a cross-origin mount uses CORS');
+    assert.equal(stateCall.init.headers['x-agy-sidecar-token'], 'tok');
+    assert.ok(container.querySelector('.wp-studio'));
+  });
+
+  test('localhost and 127.0.0.1 are both honoured', async () => {
+    for (const base of ['http://127.0.0.1:4981/api/wallpaper', 'http://localhost:4981/api/wallpaper']) {
+      const { calls } = await mountStudio({ apiBase: base });
+      assert.equal(calls[0].url, `${base}/state`);
+    }
+  });
+
+  test('a same-origin path still works exactly as before (standalone tab)', async () => {
+    const { calls } = await mountStudio({ apiBase: '/api/wallpaper' });
+    assert.equal(calls[0].url, '/api/wallpaper/state');
+    assert.equal(calls[0].init.mode, 'same-origin');
+  });
+
+  test('every relative media and poster URL is rebased so all thumbnails load', async () => {
+    const { handle } = await mountStudio();
+    const state = handle.controller.state;
+    assert.equal(state.items.length, 3);
+    for (const item of state.items) {
+      assert.match(item.mediaUrl, /^http:\/\/127\.0\.0\.1:4981\/api\/wallpaper\/media\//);
+      assert.match(item.posterUrl, /^http:\/\/127\.0\.0\.1:4981\/api\/wallpaper\/poster\//);
+    }
+    // Absolute URLs are never touched twice.
+    const absolute = 'http://127.0.0.1:4981/api/wallpaper/media/wp_x?wt=1';
+    assert.equal(state.items[0].mediaUrl.startsWith(absolute.slice(0, 40)), true);
+  });
+
+  test('the whole library renders, not just the first page', async () => {
+    const many = {
+      ...STATE,
+      items: Array.from({ length: 174 }, (_, i) => ITEM(i + 1)),
+      playlists: Array.from({ length: 4 }, (_, i) => ({ id: `pl_${i}`, name: `List ${i}`, itemIds: [] }))
+    };
+    const { handle, container } = await mountStudio({}, { state: many });
+    assert.equal(handle.controller.state.items.length, 174);
+    assert.equal(handle.controller.state.playlists.length, 4);
+    const cards = container.querySelectorAll('.wp-card');
+    assert.ok(cards.length > 0, 'library cards are rendered');
+    assert.ok(cards.every(card => card.querySelector('.wp-thumb')), 'every card has a thumbnail element');
+  });
+
+  test('a remote origin is refused outright', async () => {
+    const dom = createDomEnvironment();
+    new Function('document', 'window', `${uiSource ?? await readFile(UI_PATH, 'utf8')}\n;return globalThis.__agyWallpaperStudio;`)(dom.doc, dom.win);
+    for (const base of [
+      'https://evil.example/api/wallpaper',
+      'http://10.0.0.5:4981/api/wallpaper',
+      'http://127.0.0.1:4981/api/wallpaper/../../etc',
+      '//evil.example/api/wallpaper'
+    ]) {
+      const container = dom.doc.createElement('div');
+      dom.body.appendChild(container);
+      assert.throws(
+        () => globalThis.__agyWallpaperStudio.mount(container, { apiBase: base }),
+        /loopback|same-origin|protocol-relative|dot segments/i,
+        `${base} must be refused`
+      );
+    }
+  });
+});
+
+describe('noBackdropEngine + externalEngine', () => {
+  test('no duplicate WallpaperEngine is ever created', async () => {
+    const { engineInstances } = await mountStudio({ noBackdropEngine: true });
+    assert.equal(engineInstances.length, 0, 'zero preview engines were created');
+  });
+
+  test('without the flag the Studio still makes its own preview engine (standalone tab)', async () => {
+    const { engineInstances, handle } = await mountStudio({});
+    assert.equal(engineInstances.length, 1);
+    assert.ok(handle.engine, 'the preview engine is exposed on the handle');
+  });
+
+  test('the 🎬 cinema HUD button drives externalEngine, never a preview', async () => {
+    const external = stubView();
+    const { byKey, engineInstances } = await mountStudio({ noBackdropEngine: true, externalEngine: external });
+    assert.equal(engineInstances.length, 0);
+    const hud = byKey('cinema-hud');
+    assert.ok(hud, 'the button exists');
+    hud.dispatchEvent({ type: 'click' });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(external.calls.filter(c => c[0] === 'showCinemaHud'), [['showCinemaHud', true]]);
+  });
+
+  test('the ↻ reload and ⛶ in-place fullscreen buttons drive externalEngine', async () => {
+    const external = stubView();
+    const state = { ...STATE, backdropMode: 'web', webUrl: 'https://example.com/clip' };
+    const closes = [];
+    const { byKey } = await mountStudio({ noBackdropEngine: true, externalEngine: external, onClose: () => closes.push(true) }, { state });
+    byKey('web-reload').dispatchEvent({ type: 'click' });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(external.calls.filter(c => c[0] === 'reloadWeb'), [['reloadWeb']]);
+
+    byKey('web-interact').dispatchEvent({ type: 'click' });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(external.calls.filter(c => c[0] === 'setWebInteractive'), [['setWebInteractive', true]]);
+    assert.equal(closes.length, 1, 'the overlay closes so the web page fills the window');
+  });
+
+  test('hotkey recording is suspended/resumed on the host engine', async () => {
+    const external = stubView();
+    const { byKey } = await mountStudio({ noBackdropEngine: true, externalEngine: external });
+    const input = byKey('hotkey-toggleMute');
+    assert.ok(input, 'a hotkey field is rendered');
+    input.dispatchEvent({ type: 'focus' });
+    input.dispatchEvent({ type: 'blur' });
+    assert.deepEqual(external.calls.filter(c => c[0] === 'setHotkeyRecording'), [
+      ['setHotkeyRecording', true],
+      ['setHotkeyRecording', false]
+    ]);
+  });
+
+  test('onStateSync forwards every successful state fetch and mutation', async () => {
+    const synced = [];
+    const { handle, byKey } = await mountStudio({
+      noBackdropEngine: true,
+      externalEngine: stubView(),
+      onStateSync: state => synced.push(state)
+    });
+    assert.ok(synced.length >= 1, 'the first state fetch synced');
+    assert.equal(synced[0].items.length, 3);
+
+    const before = synced.length;
+    byKey('pause').dispatchEvent({ type: 'click' });
+    await new Promise(resolve => setTimeout(resolve, 40));
+    assert.ok(synced.length > before, 'a mutation synced too');
+    assert.equal(synced.at(-1).activeId, ITEM(1).id);
+    assert.equal(handle.overlayMode, true);
+  });
+
+  test('a host callback that throws never breaks the panel', async () => {
+    const { byKey, container } = await mountStudio({
+      noBackdropEngine: true,
+      externalEngine: stubView(),
+      onStateSync: () => { throw new Error('host exploded'); }
+    });
+    byKey('pause').dispatchEvent({ type: 'click' });
+    await new Promise(resolve => setTimeout(resolve, 40));
+    assert.ok(container.querySelector('.wp-studio'), 'the Studio is still alive');
+  });
+
+  test('the mounted root is translucent dark glass, not an opaque plate', async () => {
+    const { container } = await mountStudio({ noBackdropEngine: true, externalEngine: stubView() });
+    const root = container.querySelector('.wp-studio');
+    assert.equal(root.getAttribute('data-agy-aurora-overlay'), 'on');
+    assert.equal(root.getAttribute('data-agy-aurora-embed'), 'on');
+    const style = globalThis.document?.getElementById?.('agy-wallpaper-studio-style') || container.ownerDocument.head.children[0];
+    assert.match(style.textContent, /data-agy-aurora-overlay=on\]\{[^}]*rgba\(14,12,16,\.34\)/);
+    assert.match(style.textContent, /backdrop-filter:blur\(14px\)/);
+  });
+
+  test('the close affordance only exists when onClose is supplied', async () => {
+    const withClose = await mountStudio({ noBackdropEngine: true, onClose: () => {} });
+    const closeBtn = withClose.byKey('close');
+    assert.ok(closeBtn, 'a ✕ 返回 button is rendered for the overlay');
+    assert.match(closeBtn.textContent, /返回|Close/);
+    let clicked = 0;
+    const withHandler = await mountStudio({ noBackdropEngine: true, onClose: () => { clicked++; } });
+    withHandler.byKey('close').dispatchEvent({ type: 'click' });
+    assert.equal(clicked, 1);
+
+    const standalone = await mountStudio({});
+    assert.equal(standalone.byKey('close'), null, 'the standalone tab has no close button');
+  });
+
+  test('dispose() removes every node, listener and timer it created', async () => {
+    const external = stubView();
+    const { dom, container, handle } = await mountStudio({ noBackdropEngine: true, externalEngine: external });
+    const before = dom.listenerCount();
+    assert.ok(container.querySelector('.wp-studio'));
+
+    handle.dispose();
+    assert.equal(container.querySelector('.wp-studio'), null, 'the Studio root is gone');
+    assert.equal(dom.doc.getElementById('agy-wallpaper-studio-style'), null, 'the stylesheet is gone');
+    assert.ok(dom.listenerCount() <= before, 'no listener was leaked');
+    // The host engine is never disposed by the panel that borrowed it.
+    assert.equal(external.calls.some(c => c[0] === 'dispose'), false);
+
+    // Double dispose is a no-op.
+    handle.dispose();
+  });
+
+  test('dispose() releases a preview engine it did create', async () => {
+    const { handle, engineInstances } = await mountStudio({});
+    const engine = engineInstances[0];
+    let disposed = false;
+    const real = engine.dispose;
+    engine.dispose = () => { disposed = true; return real(); };
+    handle.dispose();
+    assert.equal(disposed, true, 'a Studio-owned engine is torn down');
+  });
+
+  test('remounting the same container replaces the previous instance', async () => {
+    const { container, studio } = await mountStudio({ noBackdropEngine: true, externalEngine: stubView() });
+    const second = studio.mount(container, { apiBase: LOOPBACK, token: 'tok2', noBackdropEngine: true, externalEngine: stubView() });
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(container.querySelectorAll('.wp-studio').length, 1, 'exactly one Studio root');
+    second.dispose();
+  });
+});
+
+describe('Studio UI source contracts', () => {
+  test('no iframe is created anywhere in the Studio', async () => {
+    const source = uiSource ?? await readFile(UI_PATH, 'utf8');
+    assert.equal(/createElement\('iframe'\)/.test(source), false);
+    assert.equal(/agy-aurora-overlay-frame/.test(source), false);
+  });
+
+  test('the client no longer builds a Studio iframe src', async () => {
+    const client = await readFile(join(ROOT, 'lib', 'aurora-client.js'), 'utf8');
+    assert.equal(/embed=1`/.test(client), false, 'no iframe URL is assembled');
+    assert.match(client, /__agyWallpaperStudio\.mount|resolveStudioFactory/);
+    assert.match(client, /noBackdropEngine: true/);
+    assert.match(client, /externalEngine: engine/);
+  });
+});

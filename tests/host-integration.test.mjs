@@ -282,7 +282,7 @@ describe('Electron renderer CORS', () => {
     });
     assert.equal(res.status, 204);
     assert.equal(res.headers.get('access-control-allow-origin'), 'vscode-file://vscode-app');
-    assert.match(String(res.headers.get('access-control-allow-headers')), /x-agy-sidecar-token/);
+    assert.match(String(res.headers.get('access-control-allow-headers')), /x-agy-sidecar-token/i);
     assert.match(String(res.headers.get('access-control-allow-methods')), /POST/);
   });
 
@@ -308,6 +308,30 @@ describe('Electron renderer CORS', () => {
     const res = await fetch(`${baseUrl}/?token=${encodeURIComponent(MASTER_TOKEN)}`);
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('x-frame-options'), 'SAMEORIGIN');
+  });
+
+  test('the embed page is served without X-Frame-Options so no renderer white-screens', async () => {
+    const res = await fetch(`${baseUrl}/?token=${encodeURIComponent(MASTER_TOKEN)}&embed=1`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('x-frame-options'), null);
+  });
+
+  test('the JSON preflight advertises every mutation method and upload header', async () => {
+    for (const method of ['POST', 'PATCH', 'DELETE']) {
+      const res = await fetch(`${baseUrl}/api/wallpaper/item/wp_aaaaaaaaaaaaaaaa`, {
+        method: 'OPTIONS',
+        headers: {
+          origin: 'vscode-file://vscode-app',
+          'access-control-request-method': method,
+          'access-control-request-headers': 'content-type,x-agy-sidecar-token,x-wp-filename'
+        }
+      });
+      assert.equal(res.status, 204, `${method} preflights`);
+      assert.equal(res.headers.get('access-control-allow-origin'), 'vscode-file://vscode-app');
+      assert.match(String(res.headers.get('access-control-allow-methods')), new RegExp(method));
+      assert.match(String(res.headers.get('access-control-allow-headers')), /x-wp-filename/i);
+      await res.text();
+    }
   });
 });
 
@@ -484,6 +508,37 @@ describe('bundle wiring', () => {
 
     assert.equal(existsSync(join(ROOT, 'lib', 'aurora-client.js')), true);
     assert.equal(existsSync(join(ROOT, 'lib', 'window-bridge.mjs')), true);
+    assert.equal(existsSync(join(ROOT, 'lib', 'wallpaper-ui.js')), true);
+  });
+
+  test('the injected bundle carries the engine, the Studio UI and the client in order', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agy-aurora-bundle-'));
+    const live = await startWallpaperMediaServer({
+      port: 0,
+      token: MASTER_TOKEN,
+      log: () => {},
+      standalone: false,
+      windowBridge: false,
+      env: { AGY_AURORA_DATA_DIR: join(root, 'data'), AGY_AURORA_WINDOW_BRIDGE: '0' },
+    });
+    try {
+      const bundle = live.getBootBundle();
+      assert.ok(bundle, 'a bundle is produced');
+      const source = bundle.source;
+      const engineAt = source.indexOf('__agyWallpaperEngine');
+      const uiAt = source.indexOf('__agyWallpaperStudio');
+      const clientAt = source.indexOf('__agyAuroraClient');
+      assert.ok(engineAt > 0, 'the engine is injected');
+      assert.ok(uiAt > engineAt, 'the Studio UI comes after the engine it previews');
+      assert.ok(clientAt > uiAt, 'the client comes last, so it can mount the Studio UI');
+      assert.match(source, /createStudioController/, 'the Studio factory is really in the bundle');
+      assert.equal(source.includes(MASTER_TOKEN), false, 'no master token ever reaches the renderer');
+      // The three IIFEs must stay separate statements.
+      assert.ok(source.includes('\n;\n'), 'the concatenation is explicitly terminated');
+    } finally {
+      await live.close();
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   test('the shared namespaces never collide with another plugin', async () => {
@@ -507,5 +562,18 @@ describe('bundle wiring', () => {
     for (const engineId of ['agy-wallpaper-engine-root', 'agy-wallpaper-cinema-hud', 'agy-wallpaper-web-exit-bar']) {
       assert.equal(client.includes(engineId), false, `${engineId} belongs to the engine`);
     }
+  });
+
+  test('the overlay is native DOM: no iframe, no frame options, no second engine', async () => {
+    const client = await readFile(join(ROOT, 'lib', 'aurora-client.js'), 'utf8');
+    assert.equal(/createElement\('iframe'\)/.test(client), false, 'the client never creates an iframe');
+    assert.equal(/agy-aurora-overlay-frame/.test(client), false, 'the iframe class is gone');
+    assert.match(client, /agy-aurora-overlay-body/);
+    assert.match(client, /noBackdropEngine: true/);
+    assert.match(client, /externalEngine: engine/);
+    assert.match(client, /onStateSync/);
+    assert.match(client, /onClose/);
+    assert.match(client, /backdrop-filter: blur\(14px\)/);
+    assert.match(client, /html\[data-agy-wp-web-interactive="on"\]/, 'the panel yields to the engine takeover');
   });
 });

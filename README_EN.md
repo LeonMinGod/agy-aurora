@@ -2,7 +2,7 @@
 
 > **A cool live backdrop engine for Antigravity.** Turn GIFs, videos, and web pages
 > into your workspace background. Zero dependencies · zero-copy · unlimited file size ·
-> full-window coverage · MIT · **100% standalone since v1.1.0**.
+> full-window coverage · MIT · **100% standalone since v1.1.1**.
 
 <p align="center">
   <img src="assets/logo.svg" width="128" height="128" alt="AGY Aurora" />
@@ -164,9 +164,9 @@ Every action can be re-recorded in the Studio's hotkey recorder, or **left empty
 - Strings for Chinese, English, Japanese, Korean, German, French, Spanish, Russian,
   Vietnamese, Portuguese, Turkish and Thai.
 
-### 🪟 Full-window backdrop + top-left sidebar entry (v1.1.0)
+### 🪟 Full-window backdrop + top-left sidebar entry (v1.1.1)
 
-Since `v1.1.0` **AGY Aurora is fully standalone**: it no longer depends on another plugin and
+Since `v1.1.1` **AGY Aurora is fully standalone**: it no longer depends on another plugin and
 no longer borrows another plugin's data directory. Once installed it:
 
 1. **Detects the host itself** — both the AGY Lab and the plain Antigravity install locations
@@ -174,17 +174,27 @@ no longer borrows another plugin's data directory. Once installed it:
    `AGY_LAB_GEMINI_DIR` forces one.
 2. **Adds an `AGY 极光炫影` entry to the top-left sidebar**, styled exactly like the native
    navigation items, sitting directly under the plugins row.
-3. **Opens a full-height frosted-glass control panel** on click, with the complete Studio
-   embedded inside. It only covers the content pane — never the left sidebar — and closes on
-   `Esc` or when you click any other sidebar item.
+3. **Opens a full-height dark-glass control panel** on click, with the complete Studio inside.
+   It only covers the content pane — never the left sidebar — and closes on `Esc`, on the
+   `✕ Close` button, or when you click any other sidebar item.
 4. **Paints the animations / videos / web backdrop across the entire window**, not just the
    Studio pane: 3-panel sync, web backdrop, in-place fullscreen, the `Ctrl+Alt` cinema HUD and
    all 11 hotkeys work everywhere.
-5. **Mutes the embedded Studio preview** (`?embed=1`) so the same clip never plays its audio
-   twice; volume / mute / playback-rate changes you make in the panel are pushed to the
-   full-window backdrop.
+5. **Shares one engine instance with the backdrop**, so there is never a second player and never
+   a duplicated audio track; volume / mute / playback-rate changes you make in the panel reach
+   the full-window backdrop immediately.
 6. **Keeps both surfaces in lockstep**: change a wallpaper, mode, layout or playlist in the
    panel and the backdrop follows immediately.
+
+> [!IMPORTANT]
+> The panel is **mounted as native DOM inside the host window** — there is **no `<iframe>`**.
+> The host renderer is a `vscode-file://` (or `file://`) document, which is never same-origin
+> with the loopback Studio server, so framing it was blocked outright by
+> `X-Frame-Options` / `frame-src` and only ever painted a **blank white rectangle**. Today the
+> panel mounts in 0 ms and its buttons (`🎬 Controls (Ctrl+Alt)`,
+> `⛶ Interact in place`, `↻ Reload`, hotkey recording) drive the real main-window
+> `WallpaperEngine` directly. Opening the Studio in a normal browser tab behaves exactly as
+> before.
 
 > [!NOTE]
 > The full-window backdrop is **opt-in** and deliberately passive: it only attaches when the host
@@ -364,7 +374,7 @@ SSH keys, or any directory you did not point it at.
 - ❌ **Never disables CSP**, never injects `<script>` into your pages, never modifies the
   renderer.
 - ❌ **Never modifies another plugin** — `agy-powertools` in particular is untouched, and since
-  v1.1.0 it is not a dependency either.
+  v1.1.1 it is not a dependency either.
 - ❌ **Never changes Electron launch flags**, never starts a debugger, never writes
   `config.json`, never restarts the host.
 - ❌ **Never copies your media** (in link mode), **never transcodes**, and **never deletes**
@@ -404,7 +414,7 @@ Antigravity / AGY Lab
    │      RFC 7233 ranges, HMAC tickets, CORS/CORP
    │
    └── lib/window-bridge.mjs  ← (optional) host DevToolsActivePort → CDP
-          │  injects lib/wallpaper-engine.js + lib/aurora-client.js
+          │  injects lib/wallpaper-engine.js + lib/wallpaper-ui.js + lib/aurora-client.js
           ▼
       host window: full-window backdrop + top-left sidebar entry + glass Studio panel
 ```
@@ -422,17 +432,17 @@ agy-aurora/
 │   ├── atomic-fs.mjs         # atomic writes (temp + rename, Windows retries)
 │   ├── paths.mjs             # dual-host detection + DevToolsActivePort candidates
 │   ├── window-bridge.mjs     # (optional) zero-dependency CDP client
-│   ├── aurora-client.js      # injected into the host: backdrop + sidebar entry
+│   ├── aurora-client.js      # injected into the host: backdrop + sidebar + native panel
 │   ├── wallpaper-store.mjs   # state, links, playlists, Steam, rotation
 │   ├── wallpaper-http.mjs    # routes, range streaming, tickets
 │   ├── wallpaper-engine.js   # backdrop renderer
-│   ├── wallpaper-ui.js       # Studio UI
+│   ├── wallpaper-ui.js       # Studio UI (browser tab + native host panel)
 │   └── locales/wallpaper.mjs # UI strings
 ├── scripts/install.mjs
 ├── scripts/uninstall.mjs
 ├── install.ps1 / install.sh
 ├── uninstall.ps1 / uninstall.sh
-├── tests/                    # 201 tests
+├── tests/                    # 248 tests
 └── assets/logo.svg
 ```
 

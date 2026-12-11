@@ -574,7 +574,7 @@ describe('installer', () => {
 
       const manifest = JSON.parse(await readFile(join(result.dest, 'plugin.json'), 'utf8'));
       assert.equal(manifest.name, 'agy-aurora');
-      assert.equal(manifest.version, '1.1.0');
+      assert.equal(manifest.version, '1.1.1');
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -649,6 +649,35 @@ describe('installer', () => {
       const planned = await installPlugin({ target: root, dryRun: true });
       assert.equal(planned.dest, join(root, 'agy-aurora'));
       await assert.rejects(() => stat(planned.dest), error => error.code === 'ENOENT');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test('a clean install ships the Studio UI, the client and v1.1.1 manifests', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agy-aurora-installer-'));
+    try {
+      const { readdir, readFile } = await import('node:fs/promises');
+      const result = await installPlugin({ target: root });
+      for (const entry of ['plugin.json', 'package.json', 'lib', 'sidecars', 'assets']) {
+        assert.ok(result.copied.includes(entry), `${entry} is installed`);
+      }
+      const pkg = JSON.parse(await readFile(join(result.dest, 'package.json'), 'utf8'));
+      const plugin = JSON.parse(await readFile(join(result.dest, 'plugin.json'), 'utf8'));
+      const sidecar = JSON.parse(await readFile(join(result.dest, 'sidecars', 'aurora', 'sidecar.json'), 'utf8'));
+      assert.equal(pkg.version, '1.1.1');
+      assert.equal(plugin.version, '1.1.1');
+      assert.equal(sidecar.version, '1.1.1');
+      assert.equal(sidecar.env.AGY_AURORA_WINDOW_BRIDGE, '1', 'the main-window bridge is armed');
+
+      // The installed runtime files the bridge injects must all be present.
+      const installed = await readdir(join(result.dest, 'lib'));
+      for (const file of ['wallpaper-engine.js', 'wallpaper-ui.js', 'aurora-client.js', 'wallpaper-http.mjs', 'window-bridge.mjs']) {
+        assert.ok(installed.includes(file), `${file} is installed`);
+      }
+      const ui = await readFile(join(result.dest, 'lib', 'wallpaper-ui.js'), 'utf8');
+      assert.match(ui, /__agyWallpaperStudio/);
+      assert.match(ui, /noBackdropEngine/);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

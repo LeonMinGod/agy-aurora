@@ -1,7 +1,7 @@
 # AGY Aurora · 极光炫影
 
 > **AGY Aurora** —— 为 Antigravity 打造的炫酷动态背景引擎。让 GIF、视频、网页成为你的工作背景。
-> 零依赖 · 零复制 · 无限大文件 · 整窗覆盖 · MIT 开源 · **v1.1.0 起 100% 独立**
+> 零依赖 · 零复制 · 无限大文件 · 整窗覆盖 · MIT 开源 · **v1.1.1 起 100% 独立**
 
 <p align="center">
   <img src="assets/logo.svg" width="128" height="128" alt="AGY Aurora" />
@@ -152,22 +152,30 @@
 - 音量与静音滑杆、自动轮换开关、间隔与顺序设置。
 - 中 / 英 / 日 / 韩 / 德 / 法 / 西 / 俄 / 越 / 葡 / 土 / 泰 多语言文案。
 
-### 🪟 整窗背景 + 左上角侧边栏入口（v1.1.0）
+### 🪟 整窗背景 + 左上角侧边栏入口（v1.1.1）
 
-从 `v1.1.0` 起，**AGY Aurora 完全是独立的**：它不再依赖任何其他插件、也不再借道别的
+从 `v1.1.1` 起，**AGY Aurora 完全是独立的**：它不再依赖任何其他插件、也不再借道别的
 插件的数据目录。装好之后它会：
 
 1. **自动识别宿主**：AGY Lab 与官方 Antigravity 两种安装位置都认，Windows / macOS / Linux
    都覆盖，谁的目录真实存在就用谁（`AGY_LAB_GEMINI_DIR` 可强制指定）。
 2. **在左上角侧边栏里出现一个 `AGY 极光炫影` 入口**（带极光渐变的图标），位置就在
    `插件` 那一条下面，样式跟原生导航项一致。
-3. **点一下就展开一块全高毛玻璃控制面板**，里面直接嵌着完整的 Studio。面板只覆盖主内容区，
-   不会盖住左侧边栏；点击别的侧边栏项或按 `Esc` 就收起。
+3. **点一下就展开一块全高暗色毛玻璃控制面板**，里面直接装着完整的 Studio。面板只覆盖主内容区，
+   不会盖住左侧边栏；点击别的侧边栏项、点右上角 `✕ 返回` 或按 `Esc` 就收起。
 4. **让动图 / 视频 / 网页背景铺满整个窗口**，而不只是 Studio 那一小块：三屏同播、Web 背景、
    网页原地全屏、`Ctrl+Alt` 影院 HUD 以及全部 11 个快捷键都在整个窗口里生效。
-5. **内嵌的 Studio 预览会自动静音**（`?embed=1`），所以同一段视频不会出现二次回声；
-   你在面板里调的音量 / 静音 / 播放速度会同步给整窗背景。
+5. **面板与整窗背景共用同一个引擎实例**，所以不会出现第二个播放器、也不会二次回声；
+   你在面板里调的音量 / 静音 / 播放速度会立刻同步给整窗背景。
 6. **状态实时互通**：面板里换壁纸、切模式、改布局、动播放列表，整窗背景立刻跟着变。
+
+> [!IMPORTANT]
+> 面板是**以原生 DOM 直接挂进宿主窗口**的，**没有 `<iframe>`**。
+> 宿主的渲染进程是 `vscode-file://`（或 `file://`）文档，跟本地回环服务永远不同源；
+> 以前那种用法会被 `X-Frame-Options` / `frame-src` 直接拦掉，于是点开只有一块**纯白方块**。
+> 现在面板在 0ms 内挂载，按钮（`🎬 进度条 (Ctrl+Alt)`、`⛶ 原地全屏操控`、`↻ 刷新`、
+> 热键录制）都直接操纵主窗口那个真实的 `WallpaperEngine`。
+> 浏览器里单独打开 Studio 标签页的行为完全不变。
 
 > [!NOTE]
 > 整窗背景是**可选项**，而且**自我克制**：只有当宿主自己已经把 `DevToolsActivePort`
@@ -334,7 +342,7 @@ npm run uninstall:local -- --purge-data # 顺便清掉插件自己的数据
 
 - ❌ **不修改 `app.asar`**，不向 Antigravity 安装目录写入任何文件。
 - ❌ **不关闭 CSP**，不注入 `<script>` 到你的页面，不改 Antigravity 的渲染进程代码。
-- ❌ **不修改其他插件**——尤其不碰 `agy-powertools`，也**不依赖**它（v1.1.0 起完全独立）。
+- ❌ **不修改其他插件**——尤其不碰 `agy-powertools`，也**不依赖**它（v1.1.1 起完全独立）。
 - ❌ **不改 Electron 启动参数**，不启动调试器，不写 `config.json`，不重启宿主。
 - ❌ **不复制你的媒体**（链接模式），**不转码**，**不删除**你的原始文件。
 - ❌ 不发送遥测，不检查更新，不做后台联网。
@@ -372,9 +380,10 @@ Antigravity / AGY Lab
    │      RFC 7233 range、HMAC 票据、CORS/CORP
    │
    └── lib/window-bridge.mjs  ←（可选）宿主 DevToolsActivePort → CDP
-          │  注入 lib/wallpaper-engine.js + lib/aurora-client.js
+          │  注入 lib/wallpaper-engine.js + lib/wallpaper-ui.js + lib/aurora-client.js
           ▼
-      宿主主窗口：整窗背景 + 左上角侧边栏入口 + 毛玻璃 Studio 面板
+      宿主主窗口：整窗背景 + 左上角侧边栏入口
+                  + 原生 DOM 暗色毛玻璃 Studio 面板（无 iframe）
 ```
 
 ### 目录结构
@@ -390,17 +399,17 @@ agy-aurora/
 │   ├── atomic-fs.mjs         # 原子写入（temp + rename，Windows 重试）
 │   ├── paths.mjs             # 双宿主自动识别 + DevToolsActivePort 候选
 │   ├── window-bridge.mjs     # （可选）零依赖 CDP 客户端
-│   ├── aurora-client.js      # 注入宿主窗口：整窗背景 + 侧边栏入口
+│   ├── aurora-client.js      # 注入宿主窗口：整窗背景 + 侧边栏入口 + 原生面板
 │   ├── wallpaper-store.mjs   # 状态、链接、播放列表、Steam、轮换
-│   ├── wallpaper-http.mjs    # 路由、Range 流、票据
+│   ├── wallpaper-http.mjs    # 路由、Range 流、票据、渲染进程 CORS
 │   ├── wallpaper-engine.js   # 背景渲染引擎
-│   ├── wallpaper-ui.js       # Studio 界面
+│   ├── wallpaper-ui.js       # Studio 界面（浏览器标签页 + 原生面板共用）
 │   └── locales/wallpaper.mjs # 多语言文案
 ├── scripts/install.mjs
 ├── scripts/uninstall.mjs
 ├── install.ps1 / install.sh
 ├── uninstall.ps1 / uninstall.sh
-├── tests/                    # 201 个测试
+├── tests/                    # 248 个测试
 └── assets/logo.svg
 ```
 
