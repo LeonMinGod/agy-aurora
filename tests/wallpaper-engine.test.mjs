@@ -671,6 +671,29 @@ describe('cinema HUD and in-place fullscreen', () => {
     }
   });
 
+  test('Space resumes a video that was already paused when Peek was entered (no HUD, no pin)', async () => {
+    const { d, instance } = engineWithVideo();
+    try {
+      await instance.applyState({ enabled: true, items: [landscapeItem], activeId: landscapeItem.id, layoutMode: 'cover', muted: false });
+      const video = instance.getLiveVideos()[0].video;
+      video.duration = 600;
+      video.currentTime = 40;
+      // Land in the exact state the user hit: already paused, then Peek.
+      instance.setPaused(true);
+      video.paused = true;
+      d.dispatchTo('doc', 'keydown', { code: 'KeyV', key: 'v', altKey: true, target: d.body });
+      assert.equal(d.documentElement.dataset.agyWpPeek, 'on', 'peek is on');
+
+      d.dispatchTo('doc', 'keydown', { code: 'Space', key: ' ', target: d.body });
+      assert.equal(video.paused, false, 'Space starts playback instead of doing nothing');
+
+      d.dispatchTo('doc', 'keydown', { code: 'Space', key: ' ', target: d.body });
+      assert.equal(video.paused, true, 'Space pauses again');
+    } finally {
+      instance.dispose();
+    }
+  });
+
   test('bare media keys keep working in Peek mode after the HUD auto-hides, without pinning', async () => {    const { d, instance } = engineWithVideo();
     try {
       await instance.applyState({ enabled: true, items: [landscapeItem], activeId: landscapeItem.id, layoutMode: 'cover', muted: false });
