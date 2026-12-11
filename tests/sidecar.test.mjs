@@ -566,7 +566,7 @@ describe('installer', () => {
 
       const result = await installPlugin({ target: root });
       assert.equal(result.dest, join(root, 'agy-aurora'));
-      assert.deepEqual(result.copied, ['plugin.json', 'assets', 'lib', 'sidecars', 'README.md', 'README_EN.md', 'LICENSE']);
+      assert.deepEqual(result.copied, ['plugin.json', 'package.json', 'assets', 'lib', 'sidecars', 'README.md', 'README_EN.md', 'LICENSE']);
       // A clean install carries only the shipped manifest env (the opt-in bridge
       // flag) — never a data-dir, rotator or preview override.
       assert.deepEqual(result.env, { AGY_AURORA_WINDOW_BRIDGE: '1' });

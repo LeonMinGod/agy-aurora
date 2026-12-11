@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { detectLayout, resolvePluginsDir } from '../lib/paths.mjs';
 const PLUGIN_ID = 'agy-aurora';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const COPY_ENTRIES = ['plugin.json', 'assets', 'lib', 'sidecars', 'README.md', 'README_EN.md', 'LICENSE'];
+const COPY_ENTRIES = ['plugin.json', 'package.json', 'assets', 'lib', 'sidecars', 'README.md', 'README_EN.md', 'LICENSE'];
 
 /**
  * Environment overrides left behind by an earlier deployment that made this
