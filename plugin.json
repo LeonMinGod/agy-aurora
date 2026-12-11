@@ -1,7 +1,7 @@
 {
   "name": "agy-aurora",
   "displayName": "AGY Aurora",
-  "version": "1.2.7",
+  "version": "1.2.8",
   "description": "Live GIF, Video & Web backdrop media engine for Antigravity: zero-copy unlimited-size local videos, 3-panel vertical modes, playlists, Steam Wallpaper Engine sync, Ctrl+Alt cinema HUD, web player with in-place fullscreen, and custom hotkeys.",
   "author": "LeonMinGod",
   "homepage": "https://github.com/LeonMinGod/agy-aurora",

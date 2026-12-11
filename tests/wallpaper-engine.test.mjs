@@ -643,8 +643,35 @@ describe('cinema HUD and in-place fullscreen', () => {
     }
   });
 
-  test('bare media keys keep working in Peek mode after the HUD auto-hides, without pinning', async () => {
+  test('while the HUD is up, Space still controls playback even when a chat box has focus', async () => {
     const { d, instance } = engineWithVideo();
+    try {
+      await instance.applyState({ enabled: true, items: [landscapeItem], activeId: landscapeItem.id, layoutMode: 'cover', muted: false });
+      assert.equal(instance.showCinemaHud(true), true);
+      const video = instance.getLiveVideos()[0].video;
+      video.duration = 600;
+      video.currentTime = 40;
+      video.paused = false;
+
+      const chat = d.doc.createElement('textarea');
+      d.body.appendChild(chat);
+      d.doc.activeElement = chat;
+
+      d.dispatchTo('doc', 'keydown', { code: 'Space', key: ' ', target: chat });
+      assert.equal(video.paused, true, 'Space transports the video instead of typing a space');
+      d.dispatchTo('doc', 'keydown', { code: 'Space', key: ' ', target: chat });
+      assert.equal(video.paused, false, 'Space resumes again');
+
+      // Typing letters must still never be hijacked.
+      assert.equal(video.currentTime, 40);
+      d.dispatchTo('doc', 'keydown', { code: 'KeyX', key: 'x', target: chat });
+      assert.equal(video.currentTime, 40, 'normal typing is untouched');
+    } finally {
+      instance.dispose();
+    }
+  });
+
+  test('bare media keys keep working in Peek mode after the HUD auto-hides, without pinning', async () => {    const { d, instance } = engineWithVideo();
     try {
       await instance.applyState({ enabled: true, items: [landscapeItem], activeId: landscapeItem.id, layoutMode: 'cover', muted: false });
       const video = instance.getLiveVideos()[0].video;
@@ -820,8 +847,9 @@ describe('cinema HUD and in-place fullscreen', () => {
     assert.deepEqual(calls, []);
     guest.dispatchEvent({ type: 'dom-ready' });
     await new Promise(resolve => setTimeout(resolve, 0));
-    assert.deepEqual(calls[0], ['muted', true], 'webMuted reaches the guest');
-    assert.match(calls[1][1], /__agyAuroraVideoFocus\.set\(true\)/, 'a pending video focus is applied on dom-ready');
+    assert.ok(calls.some(c => c[0] === 'muted' && c[1] === true), 'webMuted reaches the guest');
+    assert.ok(calls.some(c => /__agyAuroraVideoFocus\.set\(true\)/.test(c[1])), 'a pending video focus is applied on dom-ready');
+    assert.ok(calls.some(c => /installKeyRemote/.test(c[1])), 'the guest-side bare-key remote is installed on dom-ready');
 
     await instance.applyState({ ...state, webMuted: false });
     assert.deepEqual(calls.at(-1), ['muted', false], 'unmuting follows without reloading the page');
@@ -856,15 +884,17 @@ describe('cinema HUD and in-place fullscreen', () => {
         el.setAudioMuted = () => {};
         el.executeJavaScript = code => {
           execs.push(code);
-          if (/\.togglePlay\(\)/.test(code)) {
+          // Anchor on the tail: the injected bridge/remote source also mentions
+          // `.togglePlay()` / `.seekBy(`, only the trailing command is the real call.
+          if (/window\.__agyAuroraWebMedia\.togglePlay\(\)\s*$/.test(code)) {
             mockSnap.paused = !mockSnap.paused;
             return Promise.resolve({ ...mockSnap });
           }
-          if (/\.seekBy\(([-0-9.]+)\)/.test(code)) {
+          if (/window\.__agyAuroraWebMedia\.seekBy\(([-0-9.]+)\)\s*$/.test(code)) {
             mockSnap.currentTime += Number(RegExp.$1);
             return Promise.resolve({ ...mockSnap });
           }
-          if (/\.setRate\(([0-9.]+)\)/.test(code)) {
+          if (/window\.__agyAuroraWebMedia\.setRate\(([0-9.]+)\)\s*$/.test(code)) {
             mockSnap.playbackRate = Number(RegExp.$1);
             return Promise.resolve({ ...mockSnap });
           }
