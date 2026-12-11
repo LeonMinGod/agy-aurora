@@ -590,8 +590,60 @@ describe('cinema HUD and in-place fullscreen', () => {
     instance.dispose();
   });
 
-  test('the HUD has prev/next and can be dragged by its header to a remembered spot', async () => {
-    const d = createDom();
+  test('with the HUD open, bare Space / arrows act as a media remote on the live video', async () => {
+    const { d, instance } = engineWithVideo();
+    try {
+      await instance.applyState({ enabled: true, items: [landscapeItem], activeId: landscapeItem.id, layoutMode: 'cover', muted: false });
+      assert.equal(instance.showCinemaHud(true), true);
+      const video = instance.getLiveVideos()[0].video;
+      video.duration = 600;
+      video.currentTime = 40;
+      video.paused = false;
+
+      // Space pauses / resumes without the Ctrl+Alt chord.
+      d.dispatchTo('doc', 'keydown', { code: 'Space', key: ' ', target: d.body });
+      assert.equal(video.paused, true, 'Space pauses the live video');
+      d.dispatchTo('doc', 'keydown', { code: 'Space', key: ' ', target: d.body });
+      assert.equal(video.paused, false, 'Space resumes the live video');
+
+      // Arrow right / left seek by 5 s, Shift by 30 s.
+      video.currentTime = 40;
+      d.dispatchTo('doc', 'keydown', { code: 'ArrowRight', key: 'ArrowRight', target: d.body });
+      assert.equal(video.currentTime, 45, '→ seeks 5 s forward');
+      d.dispatchTo('doc', 'keydown', { code: 'ArrowLeft', key: 'ArrowLeft', target: d.body });
+      assert.equal(video.currentTime, 40, '← seeks 5 s back');
+      d.dispatchTo('doc', 'keydown', { code: 'ArrowRight', key: 'ArrowRight', shiftKey: true, target: d.body });
+      assert.equal(video.currentTime, 70, 'Shift+→ jumps 30 s forward');
+
+      // Arrow up / down trim the volume.
+      video.volume = 0.5;
+      d.dispatchTo('doc', 'keydown', { code: 'ArrowUp', key: 'ArrowUp', target: d.body });
+      assert.ok(video.volume > 0.5, '↑ raises the volume');
+      d.dispatchTo('doc', 'keydown', { code: 'ArrowDown', key: 'ArrowDown', target: d.body });
+      assert.ok(video.volume <= 0.6, '↓ lowers the volume');
+    } finally {
+      instance.dispose();
+    }
+  });
+
+  test('bare media keys stay inert while the HUD is hidden (normal typing is never hijacked)', async () => {
+    const { d, instance } = engineWithVideo();
+    try {
+      await instance.applyState({ enabled: true, items: [landscapeItem], activeId: landscapeItem.id, layoutMode: 'cover' });
+      const video = instance.getLiveVideos()[0].video;
+      video.duration = 600;
+      video.currentTime = 40;
+      video.paused = false;
+      d.dispatchTo('doc', 'keydown', { code: 'Space', key: ' ', target: d.body });
+      assert.equal(video.paused, false, 'Space does nothing without the HUD');
+      d.dispatchTo('doc', 'keydown', { code: 'ArrowRight', key: 'ArrowRight', target: d.body });
+      assert.equal(video.currentTime, 40, 'arrow keys do not seek without the HUD');
+    } finally {
+      instance.dispose();
+    }
+  });
+
+  test('the HUD has prev/next and can be dragged by its header to a remembered spot', async () => {    const d = createDom();
     const actions = [];
     const store = new Map();
     d.win.localStorage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) };

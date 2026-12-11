@@ -136,6 +136,7 @@ Hold **`Ctrl+Alt`** to summon a floating control bar (works during video playbac
   `←/→` nudges, `Shift + ←/→` jumps 30 s.
 - **Speed**: `0.5x → 0.75x → 1x → 1.25x → 1.5x → 2x`, cycling.
 - **Volume / mute**: drag to set, `↑/↓` adjusts by 10%.
+- **Bare-key remote while the HUD is on screen**: `Space` toggles play/pause, `←/→` seeks 5 s (hold `Shift` for 30 s), `↑/↓` trims volume — exactly like a normal player, no chord needed.
 - **Source switching**: pick which of the three videos in mixed triptych the HUD controls.
 - **📌 Pin**: `Ctrl+Alt+P` keeps the bar open after you release the chord.
 - **👁 Peek**: `Alt+V` or the eye button fades the UI to 12% for distraction-free viewing; auto-hiding or closing the floating HUD does **not** cancel Peek — click the eye again, press `Alt+V`, or press `Esc` to restore.

@@ -34,9 +34,9 @@ const LOOPBACK = '127.0.0.1';
 const DEFAULT_LANGUAGE = 'zh-CN';
 const VERSION = (() => {
   try {
-    return JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))?.version || '1.2.5';
+    return JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))?.version || '1.2.6';
   } catch {
-    return '1.2.5';
+    return '1.2.6';
   }
 })();
 
@@ -52,6 +52,38 @@ function parsePort(raw) {
   if (raw === undefined || raw === null || String(raw).trim() === '') return 0;
   const port = Number(String(raw).trim());
   return Number.isInteger(port) && port >= 0 && port <= 65535 ? port : 0;
+}
+
+/** Read a small JSON body (the Aux Pane's keyboard remote posts one action). */
+function readJsonBody(req, maxBytes = 8 * 1024) {
+  return new Promise(resolve => {
+    let raw = '';
+    let done = false;
+    const finish = value => {
+      if (done) return;
+      done = true;
+      resolve(value);
+    };
+    req.on('data', chunk => {
+      raw += chunk;
+      if (raw.length > maxBytes) {
+        finish(null);
+        req.destroy();
+      }
+    });
+    req.on('end', () => {
+      if (!raw.trim()) {
+        finish({});
+        return;
+      }
+      try {
+        finish(JSON.parse(raw));
+      } catch {
+        finish(null);
+      }
+    });
+    req.on('error', () => finish(null));
+  });
 }
 
 /**
@@ -280,6 +312,17 @@ export async function startWallpaperMediaServer(opts = {}) {
         const opened = bridge ? await bridge.openStudio() : false;
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
         res.end(JSON.stringify({ ok: true, opened }));
+        return;
+      }
+      if (req.method === 'POST' && url.pathname === '/api/aurora/remote') {
+        // Aux Pane keyboard remote: the pane lives in its own iframe, so Space /
+        // Arrow keys are forwarded into the main-window engine through the bridge.
+        const raw = await readJsonBody(req).catch(() => null);
+        const action = raw && typeof raw.action === 'string' ? raw.action : '';
+        const seconds = Number(raw?.seconds);
+        const applied = bridge ? await bridge.remoteControl(action, seconds) : false;
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: true, applied, action }));
         return;
       }
 

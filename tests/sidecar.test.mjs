@@ -179,6 +179,8 @@ describe('studio and API over the sidecar', () => {
     assert.match(html, /AGY 极光炫影/);
     assert.match(html, /\/preload\.js/);
     assert.match(html, /btn-open-studio/);
+    assert.match(html, /api\/aurora\/remote/, 'aux pane forwards keys through the remote bridge');
+    assert.match(html, /seekForward/, 'arrow-right seeks forward');
 
     const preloadRes = await fetch(`${base}/preload.js`);
     assert.equal(preloadRes.status, 200);
@@ -189,12 +191,24 @@ describe('studio and API over the sidecar', () => {
     assert.equal(stRes.status, 200);
     const stJson = await stRes.json();
     assert.equal(stJson.ok, true);
-    assert.equal(stJson.version, '1.2.5');
+    assert.equal(stJson.version, '1.2.6');
 
     assert.equal((await fetch(`${base}/api/aurora/open-studio`, { method: 'POST' })).status, 401);
     const openRes = await fetch(`${base}/api/aurora/open-studio`, { method: 'POST', headers: auth });
     assert.equal(openRes.status, 200);
     assert.equal((await openRes.json()).ok, true);
+
+    // Keyboard remote stays authenticated and never throws when no bridge is attached.
+    assert.equal((await fetch(`${base}/api/aurora/remote`, { method: 'POST' })).status, 401);
+    const remoteRes = await fetch(`${base}/api/aurora/remote`, {
+      method: 'POST',
+      headers: { ...auth, 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'seekForward', seconds: 5 }),
+    });
+    assert.equal(remoteRes.status, 200);
+    const remoteJson = await remoteRes.json();
+    assert.equal(remoteJson.ok, true);
+    assert.equal(remoteJson.action, 'seekForward');
   });
 
   test('a foreign Host header is refused', async () => {
@@ -600,7 +614,7 @@ describe('installer', () => {
 
       const manifest = JSON.parse(await readFile(join(result.dest, 'plugin.json'), 'utf8'));
       assert.equal(manifest.name, 'agy-aurora');
-      assert.equal(manifest.version, '1.2.5');
+      assert.equal(manifest.version, '1.2.6');
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -680,7 +694,7 @@ describe('installer', () => {
     }
   });
 
-  test('a clean install ships the Studio UI, the client and v1.2.5 manifests', async () => {
+  test('a clean install ships the Studio UI, the client and v1.2.6 manifests', async () => {
     const root = await mkdtemp(join(tmpdir(), 'agy-aurora-installer-'));
     try {
       const { readdir, readFile } = await import('node:fs/promises');
@@ -691,9 +705,9 @@ describe('installer', () => {
       const pkg = JSON.parse(await readFile(join(result.dest, 'package.json'), 'utf8'));
       const plugin = JSON.parse(await readFile(join(result.dest, 'plugin.json'), 'utf8'));
       const sidecar = JSON.parse(await readFile(join(result.dest, 'sidecars', 'aurora', 'sidecar.json'), 'utf8'));
-      assert.equal(pkg.version, '1.2.5');
-      assert.equal(plugin.version, '1.2.5');
-      assert.equal(sidecar.version, '1.2.5');
+      assert.equal(pkg.version, '1.2.6');
+      assert.equal(plugin.version, '1.2.6');
+      assert.equal(sidecar.version, '1.2.6');
       assert.equal(sidecar.ui_config?.views?.[0]?.path, '/aux', 'aux pane mounts the dedicated framable status/remote route');
       assert.equal(sidecar.env.AGY_AURORA_WINDOW_BRIDGE, '1', 'the main-window bridge is armed');
 
