@@ -567,11 +567,14 @@ describe('installer', () => {
       const result = await installPlugin({ target: root });
       assert.equal(result.dest, join(root, 'agy-aurora'));
       assert.deepEqual(result.copied, ['plugin.json', 'assets', 'lib', 'sidecars', 'README.md', 'README_EN.md', 'LICENSE']);
-      assert.equal(result.env, null, 'a clean install carries no env overrides');
+      // A clean install carries only the shipped manifest env (the opt-in bridge
+      // flag) — never a data-dir, rotator or preview override.
+      assert.deepEqual(result.env, { AGY_AURORA_WINDOW_BRIDGE: '1' });
       assert.equal(await readFile(sibling, 'utf8'), 'untouched');
 
       const manifest = JSON.parse(await readFile(join(result.dest, 'plugin.json'), 'utf8'));
       assert.equal(manifest.name, 'agy-aurora');
+      assert.equal(manifest.version, '1.1.0');
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -587,22 +590,54 @@ describe('installer', () => {
     }
   });
 
-  test('--force keeps a locally customised sidecar env block', async () => {
+  test('--force keeps a locally customised sidecar env block but drops legacy overrides', async () => {
     const root = await mkdtemp(join(tmpdir(), 'agy-aurora-installer-'));
     try {
       const { readFile } = await import('node:fs/promises');
       const first = await installPlugin({ target: root });
       const sidecarPath = join(first.dest, 'sidecars', 'aurora', 'sidecar.json');
       const manifest = JSON.parse(await readFile(sidecarPath, 'utf8'));
-      manifest.env = { AGY_AURORA_PASSIVE_ROTATOR: '1', AGY_AURORA_MUTE_STUDIO_PREVIEW: '1' };
+      manifest.env = {
+        AGY_AURORA_PASSIVE_ROTATOR: '1',
+        AGY_AURORA_MUTE_STUDIO_PREVIEW: '1',
+        AGY_AURORA_DATA_DIR: 'C:\\somewhere\\plugin_data\\agy-powertools',
+        AGY_AURORA_LANGUAGE: 'en-US',
+      };
       await writeFile(sidecarPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 
       const second = await installPlugin({ target: root, force: true });
       const after = JSON.parse(await readFile(sidecarPath, 'utf8'));
-      assert.equal(after.env.AGY_AURORA_PASSIVE_ROTATOR, '1');
-      assert.equal(after.env.AGY_AURORA_MUTE_STUDIO_PREVIEW, '1');
-      assert.equal(second.env.AGY_AURORA_PASSIVE_ROTATOR, '1', 'the preserved env is reported back');
+      // The three dependency-forming overrides are gone: the plugin is standalone.
+      assert.equal(after.env.AGY_AURORA_PASSIVE_ROTATOR, undefined);
+      assert.equal(after.env.AGY_AURORA_MUTE_STUDIO_PREVIEW, undefined);
+      assert.equal(after.env.AGY_AURORA_DATA_DIR, undefined);
+      // A harmless local preference survives, as does the shipped bridge flag.
+      assert.equal(after.env.AGY_AURORA_LANGUAGE, 'en-US');
+      assert.equal(after.env.AGY_AURORA_WINDOW_BRIDGE, '1');
+      assert.deepEqual(second.droppedEnv.sort(), [
+        'AGY_AURORA_DATA_DIR',
+        'AGY_AURORA_MUTE_STUDIO_PREVIEW',
+        'AGY_AURORA_PASSIVE_ROTATOR',
+      ]);
       assert.equal(after.display_name, 'AGY 极光炫影', 'the manifest itself is still refreshed');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test('--keep-env preserves every existing override verbatim', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agy-aurora-installer-'));
+    try {
+      const { readFile } = await import('node:fs/promises');
+      const first = await installPlugin({ target: root });
+      const sidecarPath = join(first.dest, 'sidecars', 'aurora', 'sidecar.json');
+      const manifest = JSON.parse(await readFile(sidecarPath, 'utf8'));
+      manifest.env = { AGY_AURORA_DATA_DIR: 'D:/kept' };
+      await writeFile(sidecarPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+
+      await installPlugin({ target: root, force: true, keepEnv: true });
+      const after = JSON.parse(await readFile(sidecarPath, 'utf8'));
+      assert.equal(after.env.AGY_AURORA_DATA_DIR, 'D:/kept');
     } finally {
       await rm(root, { recursive: true, force: true });
     }

@@ -5,7 +5,7 @@
   ],
   "restart_policy": "always",
   "display_name": "AGY 极光炫影",
-  "description": "Live GIF, video & web backdrop media engine: zero-copy local videos, 3-panel modes, playlists, Steam WE sync, Ctrl+Alt cinema HUD and a web player.",
+  "description": "Live GIF, video & web backdrop media engine: zero-copy local videos, full-window backdrop, 3-panel modes, playlists, Steam WE sync, Ctrl+Alt cinema HUD and a web player.",
   "has_web_ui": true,
   "agent_permissions": {
     "allows_user_interactions": false
@@ -19,5 +19,8 @@
         "title": "AGY 极光炫影"
       }
     ]
+  },
+  "env": {
+    "AGY_AURORA_WINDOW_BRIDGE": "1"
   }
 }

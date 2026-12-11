@@ -1,7 +1,8 @@
 # AGY Aurora
 
 > **A cool live backdrop engine for Antigravity.** Turn GIFs, videos, and web pages
-> into your workspace background. Zero dependencies · zero-copy · unlimited file size · MIT.
+> into your workspace background. Zero dependencies · zero-copy · unlimited file size ·
+> full-window coverage · MIT · **100% standalone since v1.1.0**.
 
 <p align="center">
   <img src="assets/logo.svg" width="128" height="128" alt="AGY Aurora" />
@@ -163,6 +164,34 @@ Every action can be re-recorded in the Studio's hotkey recorder, or **left empty
 - Strings for Chinese, English, Japanese, Korean, German, French, Spanish, Russian,
   Vietnamese, Portuguese, Turkish and Thai.
 
+### 🪟 Full-window backdrop + top-left sidebar entry (v1.1.0)
+
+Since `v1.1.0` **AGY Aurora is fully standalone**: it no longer depends on another plugin and
+no longer borrows another plugin's data directory. Once installed it:
+
+1. **Detects the host itself** — both the AGY Lab and the plain Antigravity install locations
+   are recognised on Windows, macOS and Linux. Whichever directory really exists wins;
+   `AGY_LAB_GEMINI_DIR` forces one.
+2. **Adds an `AGY 极光炫影` entry to the top-left sidebar**, styled exactly like the native
+   navigation items, sitting directly under the plugins row.
+3. **Opens a full-height frosted-glass control panel** on click, with the complete Studio
+   embedded inside. It only covers the content pane — never the left sidebar — and closes on
+   `Esc` or when you click any other sidebar item.
+4. **Paints the animations / videos / web backdrop across the entire window**, not just the
+   Studio pane: 3-panel sync, web backdrop, in-place fullscreen, the `Ctrl+Alt` cinema HUD and
+   all 11 hotkeys work everywhere.
+5. **Mutes the embedded Studio preview** (`?embed=1`) so the same clip never plays its audio
+   twice; volume / mute / playback-rate changes you make in the panel are pushed to the
+   full-window backdrop.
+6. **Keeps both surfaces in lockstep**: change a wallpaper, mode, layout or playlist in the
+   panel and the backdrop follows immediately.
+
+> [!NOTE]
+> The full-window backdrop is **opt-in** and deliberately passive: it only attaches when the host
+> has *already* published a `DevToolsActivePort` file. No file → one log line, quiet backoff
+> retries, and **the Studio keeps working exactly as before**. Disable it outright with
+> `AGY_AURORA_WINDOW_BRIDGE=0`.
+
 ---
 
 ## Install
@@ -190,11 +219,21 @@ macOS / Linux:
 The installer copies only `plugin.json`, `assets/`, `lib/`, and `sidecars/` into
 
 ```
-<Antigravity config dir>/plugins/agy-aurora/
+<AGY Lab or Antigravity config dir>/config/plugins/agy-aurora/   (Windows)
+<AGY Lab or Antigravity config dir>/plugins/agy-aurora/          (macOS / Linux)
 ```
+
+The config directory is **auto-detected**: `AGY_LAB_GEMINI_DIR` first, then whichever of the
+AGY Lab / Antigravity layouts actually exists on disk (AGY Lab wins a tie), then the AGY Lab
+default.
 
 **It never touches `agy-powertools` or any other plugin.** Restart Antigravity and
 `AGY Aurora` appears in the side pane.
+
+Re-installing (`--force`) preserves your own `sidecar.json` `env` preferences but strips the
+legacy overrides that used to make this plugin lean on another one's data directory
+(`AGY_AURORA_DATA_DIR` / `AGY_AURORA_PASSIVE_ROTATOR` / `AGY_AURORA_MUTE_STUDIO_PREVIEW`), so it
+runs entirely on its own `plugin_data/agy-aurora/`. Pass `--keep-env` to keep them verbatim.
 
 ### Option 2 — drop it in by hand
 
@@ -203,13 +242,13 @@ git clone https://github.com/LeonMinGod/agy-aurora.git
 # then copy the whole directory to <config>/plugins/agy-aurora/
 ```
 
-Config directory locations:
+Config directory locations (both hosts are supported):
 
-| Platform | Path |
-| --- | --- |
-| Windows | `%APPDATA%\AGY Lab\gemini` |
-| macOS | `~/Library/Application Support/Antigravity` |
-| Linux | `$XDG_CONFIG_HOME/antigravity` (defaults to `~/.config/antigravity`) |
+| Platform | AGY Lab | Standard Antigravity |
+| --- | --- | --- |
+| Windows | `%APPDATA%\AGY Lab\gemini` | `%APPDATA%\Antigravity` |
+| macOS | `~/Library/Application Support/AGY Lab/gemini` | `~/Library/Application Support/Antigravity` |
+| Linux | `$XDG_CONFIG_HOME/agy-lab/gemini` | `$XDG_CONFIG_HOME/antigravity` (defaults to `~/.config/antigravity`) |
 
 ### Option 3 — run standalone (no plugin install)
 
@@ -223,12 +262,15 @@ It binds an ephemeral port, mints a one-time token, and prints the loopback URL:
 
 ```
 [agy-aurora] AGY Aurora Studio is running (standalone loopback mode).
+[agy-aurora] Host layout: agy-lab.
 [agy-aurora] Open: http://127.0.0.1:52341/?token=xxxxxxxxxxxxxxxxxxxxxxxx
 [agy-aurora] Data: %APPDATA%\AGY Lab\gemini\agy-lab\plugin_data\agy-aurora
 [agy-aurora] Press Ctrl+C to stop.
 ```
 
-Open that URL and you have the full Studio.
+Open that URL and you have the full Studio. `npm start` never probes a host debugger — the
+full-window backdrop only engages when you install it as a plugin *and* the host left a
+`DevToolsActivePort` behind.
 
 ### Environment variables
 
@@ -237,9 +279,13 @@ Open that URL and you have the full Studio.
 | `SIDECAR_UI_PORT` / `PORT` | Port to bind (`0` = ephemeral) |
 | `SIDECAR_UI_TOKEN` | Access token (injected by Antigravity) |
 | `AGY_AURORA_DATA_DIR` | Override the data directory |
+| `AGY_AURORA_WINDOW_BRIDGE` | `1` enables the full-window backdrop bridge, `0` disables it entirely; unset = off |
+| `AGY_AURORA_PORT_FILE` | Point at a specific `DevToolsActivePort` (debugging / tests) |
+| `AGY_AURORA_CDP_PORT` | Give the debug port directly, no port file needed |
 | `AGY_AURORA_PASSIVE_ROTATOR` | `1` = never arm a local auto-rotate timer (a primary bridge elsewhere ticks instead) |
 | `AGY_AURORA_MUTE_STUDIO_PREVIEW` | `1` = mute the Studio's local preview so a shared media file never plays audio twice |
-| `AGY_LAB_GEMINI_DIR` | Override the Antigravity config root |
+| `AGY_LAB_GEMINI_DIR` | Override the AGY Lab / Antigravity config root |
+| `AGY_AURORA_PLUGINS_DIR` | Override the plugin install directory |
 | `FFMPEG_PATH` / `FFPROBE_PATH` | Point at a specific ffmpeg / ffprobe binary |
 
 ### Uninstall
@@ -268,10 +314,36 @@ This section states plainly what the plugin does.
 - Media streaming uses **scoped HMAC tickets**, not a bare token: a `media` ticket is valid
   for that one video, a `poster` ticket for that one image, `studio` for state reads only.
   Swap the ID and it is a 401.
+- **The host window never receives the master token.** The injected client gets a short-lived
+  `studio`-scoped ticket; it is never written into a `<video src>` — media keeps using its own
+  `media` tickets.
 - Every mutating request is checked for **Same-Origin** and `Sec-Fetch-Site`; cross-site
   writes are refused.
+- **The one relaxation is the host's own Electron renderer origin**: the app window is a
+  `file://` / `vscode-file://` document (or a `null` origin), which can never be same-origin with
+  a loopback server. Those origins are allowed through CORS so the backdrop can read JSON state —
+  **but a valid studio / master token is still mandatory**, and any other web origin is a 403.
 - Non-loopback `Host` headers, `Service-Worker` headers, and path traversal (`..`, `\`, `%2e`)
   are all rejected.
+
+### About the full-window backdrop and CDP (plainly)
+
+The only way to paint behind the whole window without patching the host is to use the debugging
+port the host **itself** already opened, and evaluate two scripts in its renderer. To be explicit:
+
+- The plugin **never** starts a debugger, **never** changes Electron launch flags, **never**
+  writes `app.asar`, and **never** touches `config.json`. It reads the `DevToolsActivePort` file
+  the host wrote and asks that already-open port which pages exist.
+- No file, a dead port, or no suitable page → one log line, quiet backoff retries, and **the
+  Studio keeps working**.
+- `AGY_AURORA_WINDOW_BRIDGE=0` disables the entire path — not a single socket is opened.
+- The unit tests **only** face a local mock (loopback HTTP + a fake WebSocket CDP); they never
+  connect to a real host process.
+- Everything injected lives in the `agyAurora` / `agy-aurora` namespace with zero collision, and
+  `globalThis.__agyAuroraDispose()` removes the button, panel, engine, HUD and every listener.
+
+If you are not comfortable with "connect to the debug port my editor already opened", simply
+leave the full-window backdrop off — the Studio pane remains complete on its own.
 
 ### Local paths it reads
 
@@ -280,6 +352,7 @@ This section states plainly what the plugin does.
 | Media files | **Read-only**, only files you explicitly pick or pass as a path. First 4 KiB for format validation, then streamed on demand |
 | Data directory | Writes only to `plugin_data/agy-aurora/` (`state.json`, posters, uploaded copies) |
 | Steam detection | Reads registry `HKCU\Software\Valve\Steam\SteamPath` and `libraryfolders.vdf`; lists the Workshop and `myprojects` directories |
+| Host detection | Only *existence* checks on the config / plugin directories; reads exactly one file, `DevToolsActivePort` |
 | ffmpeg / ffprobe | Located on `PATH` only; entirely optional. If missing, probing and poster extraction are skipped silently |
 
 **It does not read** browser data, other plugins' data, chat history, credentials,
@@ -290,7 +363,10 @@ SSH keys, or any directory you did not point it at.
 - ❌ **Never patches `app.asar`**, never writes into the Antigravity install directory.
 - ❌ **Never disables CSP**, never injects `<script>` into your pages, never modifies the
   renderer.
-- ❌ **Never modifies another plugin** — `agy-powertools` in particular is untouched.
+- ❌ **Never modifies another plugin** — `agy-powertools` in particular is untouched, and since
+  v1.1.0 it is not a dependency either.
+- ❌ **Never changes Electron launch flags**, never starts a debugger, never writes
+  `config.json`, never restarts the host.
 - ❌ **Never copies your media** (in link mode), **never transcodes**, and **never deletes**
   your source files.
 - ❌ No telemetry, no update pings, no background network activity.
@@ -301,12 +377,15 @@ SSH keys, or any directory you did not point it at.
 `node:crypto`, `node:child_process`, …). `dependencies` in `package.json` is empty.
 No `node_modules`, no supply chain.
 
+The CDP client follows the same rule: Node ≥ 22 uses its built-in `WebSocket`; Node 20 falls back
+to an ~80-line RFC 6455 client, so no `ws` package is pulled in.
+
 ---
 
 ## How it works
 
 ```
-Antigravity
+Antigravity / AGY Lab
    │  spawn: node sidecars/aurora/main.mjs
    │  env: SIDECAR_UI_PORT=53124  SIDECAR_UI_TOKEN=…
    ▼
@@ -315,16 +394,19 @@ Antigravity
 │                                              │
 │  /                  → Studio HTML            │
 │  /wallpaper         → same (compat entry)    │
+│  /?embed=1          → embedded Studio (muted)│
 │  /api/wallpaper/…   → REST + media streams   │
 └──────────────────────────────────────────────┘
    │                    │
    │                    └── lib/wallpaper-store.mjs
    │                          zero-copy links, playlists, Steam scan, rotation
-   └── lib/wallpaper-http.mjs
-          RFC 7233 ranges, HMAC tickets, CORS/CORP
-                │
-                └── lib/wallpaper-engine.js  ← backdrop renderer (classic script)
-                    lib/wallpaper-ui.js      ← Studio UI (classic script)
+   ├── lib/wallpaper-http.mjs
+   │      RFC 7233 ranges, HMAC tickets, CORS/CORP
+   │
+   └── lib/window-bridge.mjs  ← (optional) host DevToolsActivePort → CDP
+          │  injects lib/wallpaper-engine.js + lib/aurora-client.js
+          ▼
+      host window: full-window backdrop + top-left sidebar entry + glass Studio panel
 ```
 
 ### Repository layout
@@ -338,7 +420,9 @@ agy-aurora/
 │   └── main.mjs              # server: startWallpaperMediaServer()
 ├── lib/
 │   ├── atomic-fs.mjs         # atomic writes (temp + rename, Windows retries)
-│   ├── paths.mjs             # cross-platform data dir
+│   ├── paths.mjs             # dual-host detection + DevToolsActivePort candidates
+│   ├── window-bridge.mjs     # (optional) zero-dependency CDP client
+│   ├── aurora-client.js      # injected into the host: backdrop + sidebar entry
 │   ├── wallpaper-store.mjs   # state, links, playlists, Steam, rotation
 │   ├── wallpaper-http.mjs    # routes, range streaming, tickets
 │   ├── wallpaper-engine.js   # backdrop renderer
@@ -348,7 +432,7 @@ agy-aurora/
 ├── scripts/uninstall.mjs
 ├── install.ps1 / install.sh
 ├── uninstall.ps1 / uninstall.sh
-├── tests/                    # 114 tests
+├── tests/                    # 201 tests
 └── assets/logo.svg
 ```
 

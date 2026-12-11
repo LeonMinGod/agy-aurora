@@ -1,7 +1,7 @@
 # AGY Aurora · 极光炫影
 
 > **AGY Aurora** —— 为 Antigravity 打造的炫酷动态背景引擎。让 GIF、视频、网页成为你的工作背景。
-> 零依赖 · 零复制 · 无限大文件 · MIT 开源
+> 零依赖 · 零复制 · 无限大文件 · 整窗覆盖 · MIT 开源 · **v1.1.0 起 100% 独立**
 
 <p align="center">
   <img src="assets/logo.svg" width="128" height="128" alt="AGY Aurora" />
@@ -152,6 +152,29 @@
 - 音量与静音滑杆、自动轮换开关、间隔与顺序设置。
 - 中 / 英 / 日 / 韩 / 德 / 法 / 西 / 俄 / 越 / 葡 / 土 / 泰 多语言文案。
 
+### 🪟 整窗背景 + 左上角侧边栏入口（v1.1.0）
+
+从 `v1.1.0` 起，**AGY Aurora 完全是独立的**：它不再依赖任何其他插件、也不再借道别的
+插件的数据目录。装好之后它会：
+
+1. **自动识别宿主**：AGY Lab 与官方 Antigravity 两种安装位置都认，Windows / macOS / Linux
+   都覆盖，谁的目录真实存在就用谁（`AGY_LAB_GEMINI_DIR` 可强制指定）。
+2. **在左上角侧边栏里出现一个 `AGY 极光炫影` 入口**（带极光渐变的图标），位置就在
+   `插件` 那一条下面，样式跟原生导航项一致。
+3. **点一下就展开一块全高毛玻璃控制面板**，里面直接嵌着完整的 Studio。面板只覆盖主内容区，
+   不会盖住左侧边栏；点击别的侧边栏项或按 `Esc` 就收起。
+4. **让动图 / 视频 / 网页背景铺满整个窗口**，而不只是 Studio 那一小块：三屏同播、Web 背景、
+   网页原地全屏、`Ctrl+Alt` 影院 HUD 以及全部 11 个快捷键都在整个窗口里生效。
+5. **内嵌的 Studio 预览会自动静音**（`?embed=1`），所以同一段视频不会出现二次回声；
+   你在面板里调的音量 / 静音 / 播放速度会同步给整窗背景。
+6. **状态实时互通**：面板里换壁纸、切模式、改布局、动播放列表，整窗背景立刻跟着变。
+
+> [!NOTE]
+> 整窗背景是**可选项**，而且**自我克制**：只有当宿主自己已经把 `DevToolsActivePort`
+> 写在磁盘上时，插件才会去连那个本来就开着的调试端口。找不到文件 → 打一行日志、安静退避重试，
+> **Studio 本身照常 100% 可用**。想彻底关掉：`AGY_AURORA_WINDOW_BRIDGE=0`。
+
+
 ---
 
 ## 安装
@@ -179,11 +202,20 @@ macOS / Linux：
 安装器只会把 `plugin.json`、`assets/`、`lib/`、`sidecars/` 复制到
 
 ```
-<Antigravity 配置目录>/plugins/agy-aurora/
+<AGY Lab 或 Antigravity 配置目录>/config/plugins/agy-aurora/     （Windows）
+<AGY Lab 或 Antigravity 配置目录>/plugins/agy-aurora/            （macOS / Linux）
 ```
+
+配置目录是**自动识别的**：先看 `AGY_LAB_GEMINI_DIR`，再看磁盘上真实存在的那个（AGY Lab 优先），
+都没有才退回 AGY Lab 的默认位置。
 
 **它不会碰 `agy-powertools`，也不会动任何其他插件。** 装完重启 Antigravity 即可在侧边栏看到
 `AGY 极光炫影`。
+
+重装时（`--force`）会保留你自己的 `sidecar.json` `env` 偏好，但会**剔除**那些会让本插件
+依附别的插件的老开关（`AGY_AURORA_DATA_DIR` / `AGY_AURORA_PASSIVE_ROTATOR` /
+`AGY_AURORA_MUTE_STUDIO_PREVIEW`），确保它只用自己的 `plugin_data/agy-aurora/`。
+确实想原样保留，加 `--keep-env`。
 
 ### 方式二：Antigravity 插件目录手动放置
 
@@ -193,13 +225,13 @@ git clone https://github.com/LeonMinGod/agy-aurora.git
 #   <config>/plugins/agy-aurora/
 ```
 
-配置目录位置：
+配置目录位置（两种宿主都支持）：
 
-| 平台 | 路径 |
-| --- | --- |
-| Windows | `%APPDATA%\AGY Lab\gemini` |
-| macOS | `~/Library/Application Support/Antigravity` |
-| Linux | `$XDG_CONFIG_HOME/antigravity`（默认 `~/.config/antigravity`） |
+| 平台 | AGY Lab | 标准 Antigravity |
+| --- | --- | --- |
+| Windows | `%APPDATA%\AGY Lab\gemini` | `%APPDATA%\Antigravity` |
+| macOS | `~/Library/Application Support/AGY Lab/gemini` | `~/Library/Application Support/Antigravity` |
+| Linux | `$XDG_CONFIG_HOME/agy-lab/gemini` | `$XDG_CONFIG_HOME/antigravity`（默认 `~/.config/antigravity`） |
 
 ### 方式三：独立运行（不装插件）
 
@@ -213,12 +245,14 @@ npm start
 
 ```
 [agy-aurora] AGY Aurora Studio is running (standalone loopback mode).
+[agy-aurora] Host layout: agy-lab.
 [agy-aurora] Open: http://127.0.0.1:52341/?token=xxxxxxxxxxxxxxxxxxxxxxxx
 [agy-aurora] Data: %APPDATA%\AGY Lab\gemini\agy-lab\plugin_data\agy-aurora
 [agy-aurora] Press Ctrl+C to stop.
 ```
 
-打开那个地址就是完整的 Studio。
+打开那个地址就是完整的 Studio。`npm start` 不会尝试连任何宿主的调试端口——整窗背景只在你把它
+装进插件、并且宿主自己留下了 `DevToolsActivePort` 时才会启用。
 
 ### 环境变量
 
@@ -227,9 +261,13 @@ npm start
 | `SIDECAR_UI_PORT` / `PORT` | 指定监听端口（`0` = 随机） |
 | `SIDECAR_UI_TOKEN` | 指定访问 token（Antigravity 会自动注入） |
 | `AGY_AURORA_DATA_DIR` | 覆盖数据目录 |
-| `AGY_AURORA_PASSIVE_ROTATOR` | 设为 `1` 时不再武装本地自动轮换定时器（由主进程统一tick，避免重复轮换） |
+| `AGY_AURORA_WINDOW_BRIDGE` | `1` 启用整窗背景桥接，`0` 彻底关闭；不设 = 不启用 |
+| `AGY_AURORA_PORT_FILE` | 指定 `DevToolsActivePort` 路径（调试 / 测试用） |
+| `AGY_AURORA_CDP_PORT` | 直接给定调试端口，不需要端口文件 |
+| `AGY_AURORA_PASSIVE_ROTATOR` | 设为 `1` 时不再武装本地自动轮换定时器（由主进程统一 tick，避免重复轮换） |
 | `AGY_AURORA_MUTE_STUDIO_PREVIEW` | 设为 `1` 时静音 Studio 侧本地预览，避免同一媒体文件出现二次音频回声 |
-| `AGY_LAB_GEMINI_DIR` | 覆盖 Antigravity 配置根目录 |
+| `AGY_LAB_GEMINI_DIR` | 覆盖 AGY Lab / Antigravity 配置根目录 |
+| `AGY_AURORA_PLUGINS_DIR` | 覆盖插件安装目录 |
 | `FFMPEG_PATH` / `FFPROBE_PATH` | 指定 ffmpeg / ffprobe 可执行文件 |
 
 ### 卸载
@@ -256,8 +294,29 @@ npm run uninstall:local -- --purge-data # 顺便清掉插件自己的数据
   或你直接输入的网址。不加网页背景就完全不联网。
 - 媒体流使用**作用域 HMAC 票据**（不是裸 token）：`media` 票据只对那一个视频有效，
   `poster` 票据只对那一张图有效，`studio` 票据只能读状态。换一个 ID 立刻 401。
+- **主窗口永远拿不到主 token**：注入到宿主窗口的脚本只拿到一张短时效的 `studio` 作用域票据，
+  它不会被写进任何 `<video src>`，媒体流仍然各自用 `media` 票据。
 - 所有变更类请求校验 **Same-Origin** 与 `Sec-Fetch-Site`，拒绝跨站写入。
+- **唯一放宽的是 Electron 渲染进程自己的来源**：宿主的顶栏窗口是 `file://` / `vscode-file://`
+  （或 `null` origin），跟回环服务器天然不同源。为了让它能读到 JSON 状态，这类来源会被允许 CORS，
+  但**仍然必须携带有效的 studio / master token**；任意外部网页来源一律 403。
 - 拒绝非回环 `Host` 头、拒绝 `Service-Worker` 头、拒绝路径穿越（`..`、`\`、`%2e`）。
+
+### 关于整窗背景与 CDP（实话实说）
+
+让背景铺满整个窗口，唯一不修改宿主程序的办法，是通过宿主**自己**开着的调试端口（CDP）
+往渲染进程注入两段脚本。这里把它讲清楚：
+
+- 插件**不会**启动调试器、**不会**改 Electron 启动参数、**不会**写 `app.asar`、
+  也**不会**动 `config.json`。它只读宿主自己写下的 `DevToolsActivePort` 文件，
+  拿到端口后去问那个本来就开着的端口"有哪些页面"。
+- 拿不到文件、端口不通、目标页面不合适 → 打一行日志，安静退避重试，**Studio 照常工作**。
+- `AGY_AURORA_WINDOW_BRIDGE=0` 可以在任何情况下彻底关掉这条通路（连一次 socket 都不会建）。
+- 单元测试**只**面对本地 mock 的 loopback HTTP + WebSocket 假 CDP，绝不连真实的宿主进程。
+- 注入的脚本全部住在 `agyAurora` / `agy-aurora` 命名空间里，跟别的插件零冲突，
+  并且 `globalThis.__agyAuroraDispose()` 会把按钮、面板、引擎、HUD、监听器全部撤掉。
+
+如果你不接受"连接宿主已开放的调试端口"这件事，那就别开整窗背景——Studio 面板本身依然是完整的。
 
 ### 读取了哪些本地路径
 
@@ -266,6 +325,7 @@ npm run uninstall:local -- --purge-data # 顺便清掉插件自己的数据
 | 媒体文件 | **只读**你通过文件选择器或路径明确指定的文件；只读前 4 KiB 校验格式，之后按需流式传输 |
 | 数据目录 | 只写 `plugin_data/agy-aurora/`（`state.json`、缩略图、上传副本） |
 | Steam 探测 | 只读注册表 `HKCU\Software\Valve\Steam\SteamPath` 与 `libraryfolders.vdf`；只读创意工坊与 `myprojects` 目录清单 |
+| 宿主探测 | 只做目录 / 文件*是否存在*的判断（配置目录、插件目录）；只会读 `DevToolsActivePort` 一个文件 |
 | ffmpeg / ffprobe | 只在 `PATH` 上查找，纯属可选；找不到就静默跳过探测与缩略图生成 |
 
 **不会读取**：浏览器数据、其他插件的数据、聊天记录、凭据、SSH 密钥，或任何你没指定的目录。
@@ -274,7 +334,8 @@ npm run uninstall:local -- --purge-data # 顺便清掉插件自己的数据
 
 - ❌ **不修改 `app.asar`**，不向 Antigravity 安装目录写入任何文件。
 - ❌ **不关闭 CSP**，不注入 `<script>` 到你的页面，不改 Antigravity 的渲染进程代码。
-- ❌ **不修改其他插件**——尤其不碰 `agy-powertools`。
+- ❌ **不修改其他插件**——尤其不碰 `agy-powertools`，也**不依赖**它（v1.1.0 起完全独立）。
+- ❌ **不改 Electron 启动参数**，不启动调试器，不写 `config.json`，不重启宿主。
 - ❌ **不复制你的媒体**（链接模式），**不转码**，**不删除**你的原始文件。
 - ❌ 不发送遥测，不检查更新，不做后台联网。
 
@@ -284,12 +345,15 @@ npm run uninstall:local -- --purge-data # 顺便清掉插件自己的数据
 `node:child_process` 等）。`package.json` 里 `dependencies` 是空的。
 没有 `node_modules`，没有供应链风险。
 
+CDP 客户端同理：Node ≥ 22 直接用内置 `WebSocket`；Node 20 则走一份 80 行的 RFC 6455
+最小实现，不引入任何 `ws` 之类的包。
+
 ---
 
 ## 工作原理
 
 ```
-Antigravity
+Antigravity / AGY Lab
    │  spawn: node sidecars/aurora/main.mjs
    │  env: SIDECAR_UI_PORT=53124  SIDECAR_UI_TOKEN=…
    ▼
@@ -298,16 +362,19 @@ Antigravity
 │                                              │
 │  /                  → Studio HTML            │
 │  /wallpaper         → 同上（兼容入口）        │
+│  /?embed=1          → 内嵌版 Studio（静音）   │
 │  /api/wallpaper/…   → REST + 媒体流           │
 └──────────────────────────────────────────────┘
    │                    │
    │                    └── lib/wallpaper-store.mjs
    │                          零复制链接、播放列表、Steam 扫描、轮换
-   └── lib/wallpaper-http.mjs
-          RFC 7233 range、HMAC 票据、CORS/CORP
-                │
-                └── lib/wallpaper-engine.js  ← 背景渲染（经典脚本）
-                    lib/wallpaper-ui.js      ← Studio 界面（经典脚本）
+   ├── lib/wallpaper-http.mjs
+   │      RFC 7233 range、HMAC 票据、CORS/CORP
+   │
+   └── lib/window-bridge.mjs  ←（可选）宿主 DevToolsActivePort → CDP
+          │  注入 lib/wallpaper-engine.js + lib/aurora-client.js
+          ▼
+      宿主主窗口：整窗背景 + 左上角侧边栏入口 + 毛玻璃 Studio 面板
 ```
 
 ### 目录结构
@@ -321,7 +388,9 @@ agy-aurora/
 │   └── main.mjs              # 服务器：startWallpaperMediaServer()
 ├── lib/
 │   ├── atomic-fs.mjs         # 原子写入（temp + rename，Windows 重试）
-│   ├── paths.mjs             # 跨平台数据目录
+│   ├── paths.mjs             # 双宿主自动识别 + DevToolsActivePort 候选
+│   ├── window-bridge.mjs     # （可选）零依赖 CDP 客户端
+│   ├── aurora-client.js      # 注入宿主窗口：整窗背景 + 侧边栏入口
 │   ├── wallpaper-store.mjs   # 状态、链接、播放列表、Steam、轮换
 │   ├── wallpaper-http.mjs    # 路由、Range 流、票据
 │   ├── wallpaper-engine.js   # 背景渲染引擎
@@ -331,7 +400,7 @@ agy-aurora/
 ├── scripts/uninstall.mjs
 ├── install.ps1 / install.sh
 ├── uninstall.ps1 / uninstall.sh
-├── tests/                    # 114 个测试
+├── tests/                    # 201 个测试
 └── assets/logo.svg
 ```
 

@@ -15,16 +15,19 @@
  *      No env is provided, so the server binds an ephemeral port and mints a
  *      one-time token, then prints the loopback URL (token included) to stdout.
  *
- * Either way the server only ever listens on 127.0.0.1.
+ * Either way the server only ever listens on 127.0.0.1, and the Studio alone is a
+ * complete product: the optional main-window bridge (see `lib/window-bridge.mjs`)
+ * only ever attaches when the host already published a `DevToolsActivePort`.
  */
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
-import { realpathSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { pluginDataDir } from '../../lib/paths.mjs';
+import { detectLayout, pluginDataDir, resolveDevToolsPortFiles } from '../../lib/paths.mjs';
 import { createWallpaperAutoRotator, createWallpaperStore } from '../../lib/wallpaper-store.mjs';
 import { createWallpaperHttpHandler } from '../../lib/wallpaper-http.mjs';
+import { hashSource, startWindowBridge } from '../../lib/window-bridge.mjs';
 
 const LOOPBACK = '127.0.0.1';
 const DEFAULT_LANGUAGE = 'zh-CN';
@@ -54,6 +57,20 @@ function envFlag(env, name) {
   return /^(?:1|true|yes|on)$/i.test(raw.trim());
 }
 
+/** Read the two scripts injected into the host window. */
+function readInjectables() {
+  const read = name => {
+    try {
+      return readFileSync(new URL(`../../lib/${name}`, import.meta.url), 'utf8');
+    } catch {
+      return '';
+    }
+  };
+  const engine = read('wallpaper-engine.js');
+  const client = read('aurora-client.js');
+  return { engine, client, source: engine && client ? `${engine}\n${client}` : '' };
+}
+
 /**
  * Start the AGY Aurora Studio server.
  *
@@ -71,10 +88,16 @@ function envFlag(env, name) {
  *   primary Antigravity bridge ticks instead. Mirrors `AGY_AURORA_PASSIVE_ROTATOR`.
  * @param {boolean} [opts.studioMutePreview] Mute the Studio's local preview so a
  *   media file never plays its audio twice. Mirrors `AGY_AURORA_MUTE_STUDIO_PREVIEW`.
+ * @param {boolean} [opts.windowBridge] Enable the optional main-window backdrop
+ *   bridge. Mirrors `AGY_AURORA_WINDOW_BRIDGE` (`0` disables it). Tests pass
+ *   `false` so they never probe a live editor.
+ * @param {Array<string|object>} [opts.portFiles] `DevToolsActivePort` candidates.
+ *   Defaults to the standard per-platform locations; tests pass a mock file.
  * @param {(line: string) => void} [opts.log] Sink for human-readable log lines.
  * @returns {Promise<{ port:number, host:string, url:string, token:string, dataDir:string,
- *                     server:import('node:http').Server, store:object, rotator:object,
- *                     handler:Function, close:() => Promise<void> }>}
+ *                     layout:string, server:import('node:http').Server, store:object,
+ *                     rotator:object, handler:Function, bridge:object|null,
+ *                     credentials:() => object, close:() => Promise<void> }>}
  */
 export async function startWallpaperMediaServer(opts = {}) {
   const env = opts.env || process.env;
@@ -86,6 +109,7 @@ export async function startWallpaperMediaServer(opts = {}) {
   const port = opts.port !== undefined ? parsePort(opts.port) : parsePort(envPort);
   const dataDir = opts.dataDir || env.AGY_AURORA_DATA_DIR || pluginDataDir({ env });
   const language = opts.language || env.AGY_AURORA_LANGUAGE || DEFAULT_LANGUAGE;
+  const layout = detectLayout({ env });
 
   const passiveRotator = opts.passiveRotator !== undefined
     ? opts.passiveRotator === true
@@ -93,6 +117,15 @@ export async function startWallpaperMediaServer(opts = {}) {
   const studioMutePreview = opts.studioMutePreview !== undefined
     ? opts.studioMutePreview === true
     : envFlag(env, 'AGY_AURORA_MUTE_STUDIO_PREVIEW');
+  // The main-window bridge is OPT-IN: it is only armed when the packaged
+  // `sidecar.json` (or a user) sets `AGY_AURORA_WINDOW_BRIDGE=1`, or when a caller
+  // passes `windowBridge: true` / explicit `portFiles`. A test that boots this
+  // server therefore never probes a live editor unless it hands over a mock port
+  // file itself. `AGY_AURORA_WINDOW_BRIDGE=0` always wins.
+  const bridgeForcedOff = String(env.AGY_AURORA_WINDOW_BRIDGE ?? '').trim() === '0';
+  const windowBridgeEnabled = !bridgeForcedOff && (opts.windowBridge !== undefined
+    ? opts.windowBridge === true
+    : (opts.portFiles !== undefined || envFlag(env, 'AGY_AURORA_WINDOW_BRIDGE')));
 
   // In standalone mode (no injected token) we mint one and hand it over via the
   // printed URL, so the Studio is never reachable without a credential.
@@ -108,15 +141,21 @@ export async function startWallpaperMediaServer(opts = {}) {
   const rotator = opts.rotator || (passiveRotator
     ? passiveRotatorStub
     : createWallpaperAutoRotator(store, {
-        onRotate: () => {},
+        onRotate: () => { void bridge?.notifyChanged(); },
       }));
+
+  /** Filled in once the port is known; `bridge` is declared first for the rotator. */
+  let bridge = null;
 
   const handler = createWallpaperHttpHandler(store, {
     token,
     isEnabled: () => true,
     getLanguage: () => language,
     getNextRotateAt: () => rotator.getNextRotateAt(),
-    onChange: state => { rotator.sync(state); },
+    onChange: state => {
+      rotator.sync(state);
+      void bridge?.notifyChanged();
+    },
     studioMutePreview,
   });
 
@@ -125,6 +164,7 @@ export async function startWallpaperMediaServer(opts = {}) {
   const stopWallpaperWatch = typeof store.watchExternal === 'function'
     ? store.watchExternal(nextState => {
         rotator.sync?.(nextState);
+        void bridge?.notifyChanged();
       })
     : () => {};
 
@@ -169,7 +209,7 @@ export async function startWallpaperMediaServer(opts = {}) {
       res.end(req.method === 'HEAD' ? undefined : JSON.stringify({ ok: false, error: 'Not found' }));
     };
 
-    handle().catch(error => {
+    handle().catch(() => {
       if (res.headersSent) {
         if (!res.writableEnded) res.end();
         return;
@@ -196,6 +236,49 @@ export async function startWallpaperMediaServer(opts = {}) {
   const address = server.address();
   const boundPort = typeof address === 'object' && address ? address.port : port;
   const url = `http://${LOOPBACK}:${boundPort}/?token=${encodeURIComponent(token)}`;
+  const apiBase = `${LOOPBACK}:${boundPort}`;
+
+  /**
+   * The credentials `aurora-client.js` needs to draw the backdrop in the host
+   * window. A *scoped* Studio token is issued each time (short TTL, no master
+   * token, never placed in a media URL), so a rotated token also rotates here.
+   */
+  function credentials() {
+    const studioToken = handler.issueStudioToken?.() || '';
+    return {
+      apiBase: `http://${apiBase}/api/wallpaper`,
+      token: studioToken,
+      studioUrl: `http://${apiBase}/`,
+      locale: language,
+      label: 'AGY 极光炫影',
+    };
+  }
+
+  /** Bootstrap bundle for the main-window bridge (engine + client + config). */
+  const injectables = readInjectables();
+  function getBootBundle() {
+    if (!injectables.source) return null;
+    return {
+      source: injectables.source,
+      hash: hashSource(injectables.source),
+      config: credentials(),
+    };
+  }
+
+  if (windowBridgeEnabled) {
+    const portFiles = opts.portFiles !== undefined
+      ? opts.portFiles
+      : resolveDevToolsPortFiles({ env });
+    bridge = startWindowBridge({
+      portFiles,
+      getBootBundle,
+      isEnabled: () => true,
+      studioOrigin: `http://${apiBase}`,
+      env,
+      log,
+      retryMs: opts.bridgeRetryMs,
+    });
+  }
 
   // Warm the rotator so a persisted auto-rotate schedule resumes immediately.
   void rotator.sync();
@@ -205,6 +288,8 @@ export async function startWallpaperMediaServer(opts = {}) {
     if (closed) return;
     closed = true;
     stopWallpaperWatch();
+    bridge?.stop();
+    bridge = null;
     await new Promise(resolve => {
       server.close(() => resolve());
       server.closeAllConnections?.();
@@ -214,14 +299,32 @@ export async function startWallpaperMediaServer(opts = {}) {
 
   if (standalone) {
     log('[agy-aurora] AGY Aurora Studio is running (standalone loopback mode).');
+    log(`[agy-aurora] Host layout: ${layout}.`);
     log(`[agy-aurora] Open: ${url}`);
     log(`[agy-aurora] Data: ${dataDir}`);
     log('[agy-aurora] Press Ctrl+C to stop.');
   } else {
-    log(`[agy-aurora] Studio listening on ${LOOPBACK}:${boundPort}`);
+    log(`[agy-aurora] Studio listening on ${LOOPBACK}:${boundPort} (${layout} layout).`);
   }
 
-  return { port: boundPort, host: LOOPBACK, url, token, dataDir, server, store, rotator, handler, passiveRotator, studioMutePreview, close };
+  return {
+    port: boundPort,
+    host: LOOPBACK,
+    url,
+    token,
+    dataDir,
+    layout,
+    server,
+    store,
+    rotator,
+    handler,
+    bridge,
+    credentials,
+    getBootBundle,
+    passiveRotator,
+    studioMutePreview,
+    close,
+  };
 }
 
 const isDirectRun = (() => {
