@@ -4,13 +4,14 @@
 // shutdown that leaks no timers or sockets.
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { startWallpaperMediaServer, default as defaultExport } from '../sidecars/aurora/main.mjs';
-import { pluginDataDir, resolveConfigDir } from '../lib/paths.mjs';
+import { pluginDataDir, resolveConfigDir, resolvePluginsDir } from '../lib/paths.mjs';
+import { install as installPlugin } from '../scripts/install.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
@@ -300,6 +301,25 @@ describe('paths', () => {
       'D:/lab/gemini'
     );
   });
+
+  test('resolvePluginsDir picks the layout Antigravity actually loads', () => {
+    const norm = value => value.replaceAll('\\', '/');
+    // Windows / AGY Lab keeps user plugins under <config>/config/plugins.
+    assert.equal(
+      norm(resolvePluginsDir({ platform: 'win32', env: { AGY_LAB_GEMINI_DIR: 'D:/lab/gemini' } })),
+      'D:/lab/gemini/config/plugins'
+    );
+    // macOS / Linux use <config>/plugins.
+    assert.equal(
+      resolvePluginsDir({ platform: 'linux', env: {}, home: '/home/someone' }),
+      '/home/someone/.config/antigravity/plugins'
+    );
+    // An explicit override always wins.
+    assert.equal(
+      norm(resolvePluginsDir({ platform: 'win32', env: { AGY_AURORA_PLUGINS_DIR: 'E:/custom/plugins' } })),
+      'E:/custom/plugins'
+    );
+  });
 });
 
 describe('repository hygiene', () => {
@@ -532,5 +552,70 @@ describe('multi-process deployment flags', () => {
     });
     await rebind.close();
     await rm(ctx.root, { recursive: true, force: true });
+  });
+});
+
+describe('installer', () => {
+  test('installs into <target>/agy-aurora and never touches a sibling plugin', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agy-aurora-installer-'));
+    try {
+      const { mkdir, readFile } = await import('node:fs/promises');
+      const sibling = join(root, 'agy-powertools', 'marker.txt');
+      await mkdir(join(root, 'agy-powertools'), { recursive: true });
+      await writeFile(sibling, 'untouched');
+
+      const result = await installPlugin({ target: root });
+      assert.equal(result.dest, join(root, 'agy-aurora'));
+      assert.deepEqual(result.copied, ['plugin.json', 'assets', 'lib', 'sidecars', 'README.md', 'README_EN.md', 'LICENSE']);
+      assert.equal(result.env, null, 'a clean install carries no env overrides');
+      assert.equal(await readFile(sibling, 'utf8'), 'untouched');
+
+      const manifest = JSON.parse(await readFile(join(result.dest, 'plugin.json'), 'utf8'));
+      assert.equal(manifest.name, 'agy-aurora');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test('re-installing without --force is refused', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agy-aurora-installer-'));
+    try {
+      await installPlugin({ target: root });
+      await assert.rejects(() => installPlugin({ target: root }), error => error.code === 'EEXIST');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test('--force keeps a locally customised sidecar env block', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agy-aurora-installer-'));
+    try {
+      const { readFile } = await import('node:fs/promises');
+      const first = await installPlugin({ target: root });
+      const sidecarPath = join(first.dest, 'sidecars', 'aurora', 'sidecar.json');
+      const manifest = JSON.parse(await readFile(sidecarPath, 'utf8'));
+      manifest.env = { AGY_AURORA_PASSIVE_ROTATOR: '1', AGY_AURORA_MUTE_STUDIO_PREVIEW: '1' };
+      await writeFile(sidecarPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+
+      const second = await installPlugin({ target: root, force: true });
+      const after = JSON.parse(await readFile(sidecarPath, 'utf8'));
+      assert.equal(after.env.AGY_AURORA_PASSIVE_ROTATOR, '1');
+      assert.equal(after.env.AGY_AURORA_MUTE_STUDIO_PREVIEW, '1');
+      assert.equal(second.env.AGY_AURORA_PASSIVE_ROTATOR, '1', 'the preserved env is reported back');
+      assert.equal(after.display_name, 'AGY 极光炫影', 'the manifest itself is still refreshed');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test('dry-run reports the target without writing anything', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agy-aurora-installer-'));
+    try {
+      const planned = await installPlugin({ target: root, dryRun: true });
+      assert.equal(planned.dest, join(root, 'agy-aurora'));
+      await assert.rejects(() => stat(planned.dest), error => error.code === 'ENOENT');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

@@ -13,7 +13,7 @@ import { rm, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { pluginDataDir, resolveConfigDir } from '../lib/paths.mjs';
+import { pluginDataDir, resolvePluginsDir } from '../lib/paths.mjs';
 
 const PLUGIN_ID = 'agy-aurora';
 
@@ -29,7 +29,7 @@ function parseArgs(argv) {
 }
 
 export async function uninstall({ target = '', purgeData = false, dryRun = false, env = process.env } = {}) {
-  const pluginsDir = target ? resolve(target) : join(resolveConfigDir({ env }), 'plugins');
+  const pluginsDir = target ? resolve(target) : resolvePluginsDir({ env });
   const pluginDir = join(pluginsDir, PLUGIN_ID);
   const dataDir = pluginDataDir({ env });
 
