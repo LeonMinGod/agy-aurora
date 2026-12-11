@@ -643,6 +643,76 @@ describe('cinema HUD and in-place fullscreen', () => {
     }
   });
 
+  test('bare media keys keep working in Peek mode after the HUD auto-hides, without pinning', async () => {
+    const { d, instance } = engineWithVideo();
+    try {
+      await instance.applyState({ enabled: true, items: [landscapeItem], activeId: landscapeItem.id, layoutMode: 'cover', muted: false });
+      const video = instance.getLiveVideos()[0].video;
+      video.duration = 600;
+      video.currentTime = 40;
+      video.paused = false;
+
+      // Peek on (Alt+V) without pinning the HUD.
+      d.dispatchTo('doc', 'keydown', { code: 'KeyV', key: 'v', altKey: true, target: d.body });
+      assert.equal(d.documentElement.dataset.agyWpPeek, 'on', 'peek is armed');
+
+      const hud = d.body.children.find(c => c.id === 'agy-wallpaper-cinema-hud');
+      // Let the floating HUD auto-hide itself: Peek must survive (and stay remote-controllable).
+      if (hud) {
+        hud.dispatchEvent({ type: 'mouseleave' });
+        await new Promise(resolve => setTimeout(resolve, 980));
+      }
+      const pausedBefore = video.paused;
+      d.dispatchTo('doc', 'keydown', { code: 'Space', key: ' ', target: d.body });
+      assert.equal(video.paused, !pausedBefore, 'Space still toggles play/pause while peeking');
+      d.dispatchTo('doc', 'keydown', { code: 'ArrowRight', key: 'ArrowRight', target: d.body });
+      assert.equal(video.currentTime, 45, '→ still seeks while peeking');
+    } finally {
+      instance.dispose();
+    }
+  });
+
+  test('the bare remote keeps working after dragging the HUD seek slider (repeat use, no pinning)', async () => {
+    const { d, instance } = engineWithVideo();
+    try {
+      await instance.applyState({ enabled: true, items: [landscapeItem], activeId: landscapeItem.id, layoutMode: 'cover', muted: false });
+      assert.equal(instance.showCinemaHud(true), true);
+      const hud = d.body.children.find(c => c.id === 'agy-wallpaper-cinema-hud');
+      const find = (node, pred) => {
+        if (pred(node)) return node;
+        for (const child of node.children || []) { const hit = find(child, pred); if (hit) return hit; }
+        return null;
+      };
+      const video = instance.getLiveVideos()[0].video;
+      video.duration = 600;
+      video.currentTime = 40;
+      video.paused = false;
+
+      // Simulate a user dragging the HUD scrubber: focus ends up on the range input.
+      const seek = find(hud, n => n.classList?.contains('agy-wp-hud-seek'));
+      assert.ok(seek, 'the HUD scrubber exists');
+      let blurred = 0;
+      seek.blur = () => { blurred += 1; d.doc.activeElement = null; };
+      d.doc.activeElement = seek;
+
+      // First burst
+      d.dispatchTo('doc', 'keydown', { code: 'ArrowRight', key: 'ArrowRight', target: seek });
+      assert.equal(video.currentTime, 45, '→ seeks even while the scrubber holds focus');
+      assert.ok(blurred >= 1, 'focus is released so the next key still lands');
+
+      // Second / third bursts (this is what used to break: only the first attempt worked)
+      d.doc.activeElement = seek;
+      d.dispatchTo('doc', 'keydown', { code: 'ArrowRight', key: 'ArrowRight', target: seek });
+      assert.equal(video.currentTime, 50, '→ keeps working on repeat use');
+      d.doc.activeElement = seek;
+      const pausedBefore = video.paused;
+      d.dispatchTo('doc', 'keydown', { code: 'Space', key: ' ', target: seek });
+      assert.equal(video.paused, !pausedBefore, 'Space keeps working on repeat use');
+    } finally {
+      instance.dispose();
+    }
+  });
+
   test('the HUD has prev/next and can be dragged by its header to a remembered spot', async () => {    const d = createDom();
     const actions = [];
     const store = new Map();
