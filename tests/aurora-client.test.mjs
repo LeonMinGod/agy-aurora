@@ -87,6 +87,8 @@ function loadClient({ withEngine = true, withStudio = true, state = SAMPLE_STATE
   const engineInstances = [];
 
   const fakeFetch = (url, init = {}) => {
+    // Real fetch rejects an unparsable URL; never let a malformed one look fine here.
+    try { new URL(String(url)); } catch (error) { return Promise.reject(new TypeError(`Failed to parse URL from ${url}`)); }
     calls.push({ url: String(url), init });
     const path = String(url).split('?')[0];
     if (path.endsWith('/state')) return Promise.resolve(jsonResponse({ ...state }));
@@ -188,6 +190,29 @@ describe('sidebar navigation entry', () => {
     assert.ok(at > 0, 'the button lives inside the sidebar nav');
     assert.equal(nav.children[at], btn);
     assert.equal(nav.children[at - 1], plugins, 'it sits directly beneath the plugins row');
+    api.dispose();
+  });
+
+  test('climbs out of a horizontal row wrapper so Aurora always gets its own row', async () => {
+    const { api, dom } = loadClient();
+    const nav = dom.doc.createElement('nav');
+    nav.setAttribute('data-testid', 'sidebar-navigation-items');
+    const rowWrap = dom.doc.createElement('div');
+    const plugins = dom.doc.createElement('a');
+    plugins.setAttribute('href', '/plugins');
+    plugins.textContent = '插件';
+    rowWrap.appendChild(plugins);
+    nav.appendChild(rowWrap);
+    dom.body.appendChild(nav);
+
+    api.boot(BOOT_CONFIG);
+    await tick(20);
+
+    const btn = dom.doc.getElementById('agy-aurora-nav-btn');
+    assert.ok(btn);
+    assert.equal(btn.parentNode, nav, 'mounted directly under the vertical nav list, not inside the horizontal row wrapper');
+    assert.equal(rowWrap.children.length, 1, 'the plugins horizontal wrapper stays untouched');
+    assert.equal(nav.children[1], btn, 'sits on its own row immediately below the plugins row');
     api.dispose();
   });
 
@@ -353,6 +378,32 @@ describe('Studio overlay is native DOM (no iframe)', () => {
     api.dispose();
   });
 
+  test('one click on a conversation outside the nav list closes the overlay', async () => {
+    const { api, dom, byKey, engineInstances } = loadClient();
+    buildSidebar(dom);
+    const conversation = dom.doc.createElement('a');
+    conversation.setAttribute('href', '/c/some-conversation');
+    dom.body.appendChild(conversation);
+    const engineSurface = dom.doc.createElement('div');
+    dom.body.appendChild(engineSurface);
+    api.boot(BOOT_CONFIG);
+    await tick(20);
+    engineInstances[0].ownsNode = node => node === engineSurface;
+    dom.doc.getElementById('agy-aurora-nav-btn').dispatchEvent({ type: 'click' });
+    await tick(20);
+    const overlay = dom.doc.getElementById('agy-aurora-panel-overlay');
+
+    dom.doc.dispatchEvent({ type: 'click', target: byKey('pause') });
+    assert.equal(overlay.hidden, false, 'clicks inside the panel keep it open');
+    dom.doc.dispatchEvent({ type: 'click', target: engineSurface });
+    assert.equal(overlay.hidden, false, 'clicks on an engine-owned surface (docked browser, HUD) keep it open');
+
+    dom.doc.dispatchEvent({ type: 'click', target: conversation });
+    await tick(5);
+    assert.equal(overlay.hidden, true, 'a pinned/project conversation closes it in the same click');
+    api.dispose();
+  });
+
   test('the overlay never covers the sidebar', async () => {
     const { api, dom } = loadClient();
     buildSidebar(dom);
@@ -362,6 +413,39 @@ describe('Studio overlay is native DOM (no iframe)', () => {
     await tick(20);
     const overlay = dom.doc.getElementById('agy-aurora-panel-overlay');
     assert.equal(overlay.style.getPropertyValue('--agy-aurora-overlay-left'), '264px');
+    assert.equal(overlay.style.getPropertyValue('--agy-aurora-overlay-top'), '0px');
+    api.dispose();
+  });
+
+  test('the overlay aligns to main left/top so it never overlaps the sidebar border or top menu bar', async () => {
+    const { api, dom } = loadClient();
+    buildSidebar(dom);
+    const main = dom.doc.createElement('main');
+    main.getBoundingClientRect = () => ({ left: 288, top: 36, width: 1200, height: 864 });
+    dom.body.appendChild(main);
+    api.boot(BOOT_CONFIG);
+    await tick(20);
+    dom.doc.getElementById('agy-aurora-nav-btn').dispatchEvent({ type: 'click' });
+    await tick(20);
+    const overlay = dom.doc.getElementById('agy-aurora-panel-overlay');
+    assert.equal(overlay.style.getPropertyValue('--agy-aurora-overlay-left'), '288px');
+    assert.equal(overlay.style.getPropertyValue('--agy-aurora-overlay-top'), '36px');
+    api.dispose();
+  });
+
+  test('Alt+A toggles the Aurora panel open and closed directly', async () => {
+    const { api, dom } = loadClient();
+    buildSidebar(dom);
+    api.boot(BOOT_CONFIG);
+    await tick(20);
+    const overlay = dom.doc.getElementById('agy-aurora-panel-overlay');
+    assert.equal(overlay.hidden, true);
+    dom.doc.dispatchEvent({ type: 'keydown', code: 'KeyA', key: 'a', altKey: true, target: dom.body });
+    await tick(20);
+    assert.equal(overlay.hidden, false, 'Alt+A opens the Aurora overlay');
+    dom.doc.dispatchEvent({ type: 'keydown', code: 'KeyA', key: 'a', altKey: true, target: dom.body });
+    await tick(20);
+    assert.equal(overlay.hidden, true, 'pressing Alt+A again closes it');
     api.dispose();
   });
 });
@@ -439,6 +523,8 @@ describe('the native panel drives the host engine', () => {
     const seen = [];
     engine.setHotkeyRecording = value => { seen.push(value); };
 
+    byKey('nav-settings').dispatchEvent({ type: 'click' });
+    await tick(10);
     const input = byKey('hotkey-togglePause');
     assert.ok(input, 'a hotkey recorder is rendered');
     input.dispatchEvent({ type: 'focus' });
@@ -488,6 +574,22 @@ describe('state and control sync', () => {
     assert.equal(stateCall.init.credentials, 'omit');
     assert.ok(api.getState(), 'state is present');
     assert.equal(api.getStatus().itemCount, 1);
+    api.dispose();
+  });
+
+  test('an absolute apiBase is never prefixed with its origin twice', async () => {
+    const { api, dom, calls } = loadClient();
+    buildSidebar(dom);
+    api.boot(BOOT_CONFIG);
+    await tick(30);
+    api.pushControl({ muted: true });
+    await tick(220);
+    dom.doc.getElementById('agy-aurora-nav-btn').dispatchEvent({ type: 'click' });
+    await tick(30);
+    assert.equal(api.getStatus().lastError, '', 'no request failed');
+    assert.ok(calls.some(c => c.url === 'http://127.0.0.1:4444/api/wallpaper/state'), 'the client reads the exact /state URL');
+    assert.ok(calls.some(c => c.url === 'http://127.0.0.1:4444/api/wallpaper/config'), 'a hotkey/HUD mute is persisted, so a focus refresh cannot undo it');
+    assert.equal(calls.every(c => /^http:\/\/127\.0\.0\.1:4444\/api\/wallpaper\/[\w/-]+(?:\?.*)?$/.test(c.url)), true, 'the panel uses the same single-origin base');
     api.dispose();
   });
 
@@ -600,6 +702,24 @@ describe('state and control sync', () => {
     api.dispose();
   });
 
+  test('Alt hotkeys still fire while the chat input has focus; plain typing never does', async () => {
+    const { api, dom, calls } = loadClient();
+    buildSidebar(dom);
+    const input = dom.doc.createElement('textarea');
+    dom.body.appendChild(input);
+    api.boot(BOOT_CONFIG);
+    await tick(30);
+
+    const steps = () => calls.filter(c => String(c.url).endsWith('/step')).length;
+    dom.doc.dispatchEvent({ type: 'keydown', target: input, code: 'Digit2', key: '2', shiftKey: true });
+    await tick(60);
+    assert.equal(steps(), 0, 'Shift+2 typed in the editor is just text');
+    dom.doc.dispatchEvent({ type: 'keydown', target: input, code: 'Digit2', key: '2', altKey: true });
+    await tick(60);
+    assert.equal(steps(), 1, 'Alt+2 is a hotkey even inside the editor');
+    api.dispose();
+  });
+
   test('a 401 is reported without throwing', async () => {
     const { api, dom } = loadClient();
     buildSidebar(dom);
@@ -634,6 +754,22 @@ describe('state and control sync', () => {
     assert.equal(dom.body.querySelectorAll('#agy-aurora-nav-btn').length, navCount, 'no duplicate button');
     const last = calls.filter(c => String(c.url).endsWith('/state')).at(-1);
     assert.equal(last.init.headers['x-agy-sidecar-token'], 'second-token', 'the rotated token is in use');
+    api.dispose();
+  });
+
+  test('a restarted sidecar on a new port rebuilds the client instead of talking to a dead one', async () => {
+    const { api, dom, calls } = loadClient();
+    buildSidebar(dom);
+    api.boot(BOOT_CONFIG);
+    await tick(30);
+    api.boot({ ...BOOT_CONFIG, apiBase: 'http://127.0.0.1:5555/api/wallpaper', token: 'new-token' });
+    await tick(30);
+    const last = calls.filter(c => String(c.url).endsWith('/state')).at(-1);
+    assert.equal(last.url, 'http://127.0.0.1:5555/api/wallpaper/state', 'the new port is used');
+    assert.equal(last.init.headers['x-agy-sidecar-token'], 'new-token');
+    assert.equal(dom.doc.querySelectorAll('#agy-aurora-panel-overlay').length, 1, 'the old panel was removed, not duplicated');
+    assert.equal(dom.body.querySelectorAll('#agy-aurora-nav-btn').length, 1, 'one sidebar entry');
+    assert.equal(dom.doc.querySelectorAll('#agy-wallpaper-engine-root').length <= 1, true, 'never two engines');
     api.dispose();
   });
 

@@ -202,6 +202,14 @@ no longer borrows another plugin's data directory. Once installed it:
 > retries, and **the Studio keeps working exactly as before**. Disable it outright with
 > `AGY_AURORA_WINDOW_BRIDGE=0`.
 
+### ✨ Redesigned 3-Tab Studio + Real Built-in Browser + Web Video HUD (v1.2.0)
+
+- **Clean 3-tab layout (`Library` / `Browser` / `Settings`)**: single layout dropdown, full-row responsive pagination with zero trailing gaps, multi-row playlist grid with always-visible `💾 Save current` and newest-first prepend.
+- **Real `<webview>` built-in browser**: renders ordinary video sites in an isolated `persist:agy-aurora` partition with `🎞 Video only` focus mode and zero-reload `⛶ Set as Wallpaper` transition.
+- **Full `Ctrl+Alt` Cinema HUD for web videos**: draggable seek bar, `-30s / -10s / Play-Pause / +10s / +30s`, volume, playback speed, in-place reload, draggable remembered position, and a one-click `✦ Panel` button.
+- **Live 16:9 preview in Settings + `👁 Hold to peek`**: see dim, blur, fit position and glass shell updates live at 60 fps.
+- **`Alt+A` global panel hotkey & pixel-aligned overlay**: 12 customizable hotkeys, single-click auto-close on any sidebar conversation, and automatic sidebar/titlebar alignment.
+
 ---
 
 ## Install

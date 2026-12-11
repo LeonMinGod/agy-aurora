@@ -269,6 +269,18 @@ describe('main-window target selection', () => {
     assert.equal(isMainWindowTarget(studio, { studioOrigin: 'http://127.0.0.1:41235' }), true);
   });
 
+  test('a remote website open in the built-in browser is never adopted', () => {
+    assert.equal(isMainWindowTarget(makeTarget({ title: 'Some Forum', url: 'https://forum.example.com/t/1' })), false);
+    assert.equal(isMainWindowTarget(makeTarget({ url: 'http://example.com/' })), false);
+    assert.equal(isMainWindowTarget(makeTarget({ url: 'http://localhost:3000/' })), true);
+    assert.equal(isMainWindowTarget(makeTarget({ url: 'vscode-file://vscode-app/c:/x/workbench.html' })), true);
+    const targets = [
+      makeTarget({ id: 'site', title: 'Some Forum - Topic', url: 'https://forum.example.com/t/1' }),
+      makeTarget({ id: 'shell', title: 'My chat - Agy Lab', url: 'https://127.0.0.1:63729/c/abc' })
+    ];
+    assert.equal(pickMainWindowTarget(targets).id, 'shell', 'a titled remote page listed first never wins');
+  });
+
   test('prefers a titled shell over an untitled page', () => {
     const targets = [
       makeTarget({ id: 'blank', title: '', url: 'https://127.0.0.1:1/c/x' }),
@@ -290,6 +302,30 @@ describe('bootstrap expression', () => {
     assert.match(expression, /__agyAuroraClient/);
     // A hash is derived when the caller does not supply one.
     assert.match(buildBootstrapExpression({ source: 'x' }), new RegExp(hashSource('x')));
+  });
+
+  test('a new bundle disposes the previous instance before it boots; a heartbeat never does', () => {
+    const saved = ['__agyAuroraLibHash', '__agyAuroraClient', '__agyAuroraDispose'].map(k => [k, globalThis[k]]);
+    try {
+      const disposed = [];
+      const bundleFor = name => ({
+        hash: `hash-${name}`,
+        config: {},
+        source: `globalThis.__agyAuroraClient = { boot() {} }; globalThis.__agyAuroraDispose = () => globalThis.__agyDisposedLog.push(${JSON.stringify(name)});`
+      });
+      globalThis.__agyDisposedLog = disposed;
+      for (const k of ['__agyAuroraLibHash', '__agyAuroraClient', '__agyAuroraDispose']) delete globalThis[k];
+      const run = bundle => (0, eval)(buildBootstrapExpression(bundle));
+      assert.equal(run(bundleFor('v1')), 'ok');
+      assert.deepEqual(disposed, [], 'nothing to dispose on first boot');
+      assert.equal(run(bundleFor('v1')), 'ok');
+      assert.deepEqual(disposed, [], 'a same-hash heartbeat keeps the live instance');
+      assert.equal(run(bundleFor('v2')), 'ok');
+      assert.deepEqual(disposed, ['v1'], 'the old instance is torn down exactly once before v2 runs');
+    } finally {
+      delete globalThis.__agyDisposedLog;
+      for (const [k, v] of saved) { if (v === undefined) delete globalThis[k]; else globalThis[k] = v; }
+    }
   });
 
   test('never lets config JSON break out of the wrapper', () => {

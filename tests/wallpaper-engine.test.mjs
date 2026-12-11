@@ -458,10 +458,11 @@ describe('resolveWebEmbedUrl', () => {
 // --- hotkeys --------------------------------------------------------------
 
 describe('engine hotkeys', () => {
-  test('DEFAULT_HOTKEYS covers the 11 customizable actions', () => {
+  test('DEFAULT_HOTKEYS covers the 12 customizable actions', () => {
     const { DEFAULT_HOTKEYS } = engine.api;
-    assert.equal(Object.keys(DEFAULT_HOTKEYS).length, 11);
+    assert.equal(Object.keys(DEFAULT_HOTKEYS).length, 12);
     assert.equal(DEFAULT_HOTKEYS.toggleHud, 'Ctrl+Alt+P');
+    assert.equal(DEFAULT_HOTKEYS.togglePanel, 'Alt+A');
     assert.equal(DEFAULT_HOTKEYS.seekForward, 'Ctrl+Alt+ArrowRight');
     assert.equal(DEFAULT_HOTKEYS.seekBackward, 'Ctrl+Alt+ArrowLeft');
   });
@@ -536,6 +537,9 @@ describe('createWallpaperEngine', () => {
 
     const root = d.body.children.find(c => c.id === 'agy-wallpaper-engine-root');
     assert.ok(root, 'the engine mounts its root node');
+    assert.equal(instance.ownsNode(root), true, 'the engine claims its own root');
+    assert.equal(instance.ownsNode(d.body), false, 'but never the host shell');
+    assert.equal(instance.ownsNode(null), false);
     assert.equal(d.documentElement.dataset.agyWallpaperEngine, 'active');
     assert.ok(d.head.children.some(c => c.id === 'agy-wallpaper-engine-style'), 'engine CSS is injected');
 
@@ -586,6 +590,48 @@ describe('cinema HUD and in-place fullscreen', () => {
     instance.dispose();
   });
 
+  test('the HUD has prev/next and can be dragged by its header to a remembered spot', async () => {
+    const d = createDom();
+    const actions = [];
+    const store = new Map();
+    d.win.localStorage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) };
+    const make = () => engine.api.createWallpaperEngine({
+      document: d.doc, window: d.win,
+      resolveMediaUrl: item => item.mediaUrl, resolvePosterUrl: item => item.posterUrl,
+      onHotkeyAction: action => actions.push(action),
+    });
+    const find = (node, pred) => {
+      if (pred(node)) return node;
+      for (const child of node.children || []) { const hit = find(child, pred); if (hit) return hit; }
+      return null;
+    };
+    let instance = make();
+    await instance.applyState({ enabled: true, items: [landscapeItem], activeId: landscapeItem.id, layoutMode: 'cover' });
+    assert.equal(instance.showCinemaHud(true), true);
+    let hud = d.body.children.find(c => c.id === 'agy-wallpaper-cinema-hud');
+
+    find(hud, n => n.getAttribute?.('data-action') === 'prev-wallpaper').dispatchEvent({ type: 'click' });
+    find(hud, n => n.getAttribute?.('data-action') === 'next-wallpaper').dispatchEvent({ type: 'click' });
+    assert.deepEqual(actions, ['prevWallpaper', 'nextWallpaper'], 'they go through the host like the hotkeys do');
+
+    const header = find(hud, n => n.classList?.contains('agy-wp-hud-header'));
+    header.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 10, clientY: 10, target: header });
+    d.dispatchTo('win', 'pointermove', { clientX: 410, clientY: 210 });
+    d.dispatchTo('win', 'pointerup', {});
+    assert.equal(hud.getAttribute('data-dragged'), 'true');
+    assert.equal(hud.style.getPropertyValue('--agy-wp-hud-x'), '400px');
+    assert.equal(hud.style.getPropertyValue('--agy-wp-hud-y'), '200px');
+    assert.deepEqual(JSON.parse(store.get('agy-aurora-hud-pos')), { x: 400, y: 200 });
+    instance.dispose();
+
+    instance = make();
+    await instance.applyState({ enabled: true, items: [landscapeItem], activeId: landscapeItem.id, layoutMode: 'cover' });
+    instance.showCinemaHud(true);
+    hud = d.body.children.find(c => c.id === 'agy-wallpaper-cinema-hud');
+    assert.equal(hud.style.getPropertyValue('--agy-wp-hud-x'), '400px', 'the spot survives a remount');
+    instance.dispose();
+  });
+
   test('the HUD carries custom high-contrast track rails', async () => {
     const { d, instance } = engineWithVideo();
     await instance.applyState({ enabled: true, items: [landscapeItem], activeId: landscapeItem.id, layoutMode: 'cover' });
@@ -620,6 +666,141 @@ describe('cinema HUD and in-place fullscreen', () => {
     assert.match(iframe.getAttribute('sandbox'), /allow-scripts/);
     assert.equal(iframe.getAttribute('referrerpolicy'), 'strict-origin');
 
+    instance.dispose();
+  });
+
+  test('inside Electron the built-in browser is a <webview> the host can mute and video-focus', async () => {
+    const { d, instance } = engineWithVideo();
+    const realCreate = d.doc.createElement;
+    const calls = [];
+    d.doc.createElement = tag => {
+      const el = realCreate(tag);
+      if (String(tag).toLowerCase() === 'webview') {
+        el.loadURL = () => {};
+        el.setAudioMuted = value => calls.push(['muted', value]);
+        el.executeJavaScript = code => { calls.push(['js', code]); return Promise.resolve(true); };
+      }
+      return el;
+    };
+    const state = { enabled: true, backdropMode: 'web', webUrl: 'https://video.example.com/watch/1', webMuted: true, items: [], activeId: '' };
+    await instance.applyState(state);
+
+    const guest = d.doc.getElementById('agy-wp-web-frame');
+    assert.equal(guest.tagName, 'WEBVIEW', 'a guest page, not a frame-blockable iframe');
+    assert.equal(guest.getAttribute('partition'), 'persist:agy-aurora');
+    assert.equal(guest.getAttribute('sandbox'), null);
+    assert.equal(guest.getAttribute('nodeintegration'), null);
+    assert.equal(guest.getAttribute('allowpopups'), null);
+    assert.equal(guest.src, 'https://video.example.com/watch/1');
+    assert.equal(instance.canWebVideoFocus(), true);
+
+    assert.equal(await instance.setWebVideoFocus(true), false, 'nothing runs before the guest is ready');
+    assert.deepEqual(calls, []);
+    guest.dispatchEvent({ type: 'dom-ready' });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.deepEqual(calls[0], ['muted', true], 'webMuted reaches the guest');
+    assert.match(calls[1][1], /__agyAuroraVideoFocus\.set\(true\)/, 'a pending video focus is applied on dom-ready');
+
+    await instance.applyState({ ...state, webMuted: false });
+    assert.deepEqual(calls.at(-1), ['muted', false], 'unmuting follows without reloading the page');
+    assert.equal(await instance.setWebVideoFocus(false), true);
+    assert.match(calls.at(-1)[1], /__agyAuroraVideoFocus\.set\(false\)/);
+    instance.dispose();
+  });
+
+  test('Ctrl+Alt HUD controls a <webview> guest video (progress, play/pause, seek, rate, reload in-place) and offers panel shortcut', async () => {
+    const d = createDom();
+    const actions = [];
+    const execs = [];
+    let reloadedInPlace = 0;
+    const realCreate = d.doc.createElement;
+    const mockSnap = {
+      hasVideo: true,
+      paused: false,
+      ended: false,
+      currentTime: 65,
+      duration: 600,
+      muted: false,
+      volume: 0.8,
+      playbackRate: 1,
+      readyState: 4,
+      title: 'Demo Movie'
+    };
+    d.doc.createElement = tag => {
+      const el = realCreate(tag);
+      if (String(tag).toLowerCase() === 'webview') {
+        el.loadURL = () => {};
+        el.reload = () => { reloadedInPlace += 1; };
+        el.setAudioMuted = () => {};
+        el.executeJavaScript = code => {
+          execs.push(code);
+          if (/\.togglePlay\(\)/.test(code)) {
+            mockSnap.paused = !mockSnap.paused;
+            return Promise.resolve({ ...mockSnap });
+          }
+          if (/\.seekBy\(([-0-9.]+)\)/.test(code)) {
+            mockSnap.currentTime += Number(RegExp.$1);
+            return Promise.resolve({ ...mockSnap });
+          }
+          if (/\.setRate\(([0-9.]+)\)/.test(code)) {
+            mockSnap.playbackRate = Number(RegExp.$1);
+            return Promise.resolve({ ...mockSnap });
+          }
+          return Promise.resolve({ ...mockSnap });
+        };
+      }
+      return el;
+    };
+    const instance = engine.api.createWallpaperEngine({
+      document: d.doc,
+      window: d.win,
+      onHotkeyAction: action => actions.push(action)
+    });
+    const find = (node, pred) => {
+      if (pred(node)) return node;
+      for (const child of node.children || []) { const hit = find(child, pred); if (hit) return hit; }
+      return null;
+    };
+
+    await instance.applyState({ enabled: true, backdropMode: 'web', webUrl: 'https://video.example.com/watch/2', webMuted: false, items: [], activeId: '' });
+    const guest = d.doc.getElementById('agy-wp-web-frame');
+    guest.dispatchEvent({ type: 'dom-ready' });
+    await new Promise(resolve => setTimeout(resolve, 10));
+
+    assert.equal(instance.showCinemaHud(true), true);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const hud = d.body.children.find(c => c.id === 'agy-wallpaper-cinema-hud');
+    assert.equal(hud.getAttribute('data-mode'), 'web-video', 'HUD upgrades to full web-video mode when the guest has a video');
+    assert.equal(d.documentElement.getAttribute('data-agy-wp-web-guest'), 'on', 'webview drops contain:strict on root');
+
+    find(hud, n => n.getAttribute?.('data-action') === 'toggle-play').dispatchEvent({ type: 'click' });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(mockSnap.paused, true, 'HUD play/pause toggles the webview video');
+
+    find(hud, n => n.getAttribute?.('data-action') === 'seek-fwd-10').dispatchEvent({ type: 'click' });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(mockSnap.currentTime, 75, 'HUD +10s seeks the webview video');
+
+    find(hud, n => n.getAttribute?.('data-action') === 'cycle-rate').dispatchEvent({ type: 'click' });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(mockSnap.playbackRate, 1.25, 'HUD rate cycles playback speed');
+
+    assert.equal(instance.reloadWeb(), true);
+    assert.equal(reloadedInPlace, 1, 'reloadWeb reloads the current guest page in place instead of remounting');
+
+    find(hud, n => n.getAttribute?.('data-action') === 'open-panel').dispatchEvent({ type: 'click' });
+    assert.ok(actions.includes('openPanel'), 'HUD ✦ 面板 button opens the Aurora panel');
+
+    d.dispatchTo('doc', 'keydown', { code: 'KeyA', key: 'a', altKey: true, target: d.body });
+    assert.ok(actions.includes('togglePanel'), 'Alt+A dispatches togglePanel hotkey');
+
+    instance.dispose();
+  });
+
+  test('a plain browser keeps the iframe, where video focus is reported unavailable', async () => {
+    const { instance } = engineWithVideo();
+    await instance.applyState({ enabled: true, backdropMode: 'web', webUrl: 'https://example.com/page', items: [], activeId: '' });
+    assert.equal(instance.canWebVideoFocus(), false);
     instance.dispose();
   });
 

@@ -52,8 +52,8 @@ afterEach(async () => {
 // --- hotkeys --------------------------------------------------------------
 
 describe('hotkeys', () => {
-  test('exposes exactly 11 default hotkey actions', () => {
-    assert.equal(Object.keys(DEFAULT_HOTKEYS).length, 11);
+  test('exposes exactly 12 default hotkey actions', () => {
+    assert.equal(Object.keys(DEFAULT_HOTKEYS).length, 12);
     assert.deepEqual(Object.keys(DEFAULT_HOTKEYS).sort(), [
       'nextWallpaper',
       'prevWallpaper',
@@ -62,6 +62,7 @@ describe('hotkeys', () => {
       'toggleHud',
       'toggleMode',
       'toggleMute',
+      'togglePanel',
       'togglePause',
       'togglePeek',
       'toggleStop',
@@ -242,6 +243,36 @@ describe('playlists', () => {
 
     state = await store.playlist({ action: 'toggleItem', itemId: ids[2] });
     assert.deepEqual(state.activePlaylistIds, [ids[1], ids[0]]);
+  });
+
+  test('newly linked media and newly queued items land at the front', async () => {
+    const ids = await seed(3);
+    let state = await store.getState();
+    assert.deepEqual(state.items.map(i => i.id), [ids[2], ids[1], ids[0]], 'the newest link is first in the library');
+
+    state = await store.playlist({ action: 'toggleItem', itemId: ids[0] });
+    state = await store.playlist({ action: 'addItem', itemId: ids[1] });
+    assert.deepEqual(state.activePlaylistIds, [ids[1], ids[0]], 'addItem prepends');
+    state = await store.playlist({ action: 'toggleItem', itemId: ids[2] });
+    assert.deepEqual(state.activePlaylistIds, [ids[2], ids[1], ids[0]], 'toggleItem prepends too');
+  });
+
+  test('prev/next walk the playlist when there is one, the library otherwise', async () => {
+    const ids = await seed(4);
+    // library order is newest-first: ids[3], ids[2], ids[1], ids[0]
+    await store.select(ids[3]);
+    let state = await store.step('next');
+    assert.equal(state.activeId, ids[2], 'no playlist: library order');
+
+    await store.playlist({ action: 'reorder', orderedIds: [ids[0], ids[3]] });
+    state = await store.step('next');
+    assert.equal(state.activeId, ids[0], 'active is outside the list: next starts the list');
+    state = await store.step('next');
+    assert.equal(state.activeId, ids[3]);
+    state = await store.step('next');
+    assert.equal(state.activeId, ids[0], 'wraps inside the list, never into the rest of the library');
+    state = await store.step('prev');
+    assert.equal(state.activeId, ids[3]);
   });
 
   test('saves the current queue as a new named playlist and reloads it', async () => {

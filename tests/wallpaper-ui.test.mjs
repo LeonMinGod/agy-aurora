@@ -151,7 +151,24 @@ describe('loopback apiBase support', () => {
     assert.equal(handle.controller.state.playlists.length, 4);
     const cards = container.querySelectorAll('.wp-card');
     assert.ok(cards.length > 0, 'library cards are rendered');
+    assert.equal(cards.length % 3, 0, 'a full page fills complete rows with zero trailing gaps');
     assert.ok(cards.every(card => card.querySelector('.wp-thumb')), 'every card has a thumbnail element');
+  });
+
+  test('settings tab includes a live effect preview and hold-to-peek control', async () => {
+    const external = stubView();
+    const { byKey, container } = await mountStudio({ noBackdropEngine: true, externalEngine: external });
+    byKey('nav-settings').dispatchEvent({ type: 'click' });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    const preview = byKey('settings-preview');
+    assert.ok(preview, 'settings tab renders a live preview stage');
+    assert.ok(byKey('settings-peek-hold'), 'settings tab includes a hold-to-peek button');
+    const dimSlider = byKey('dimOpacity');
+    dimSlider.value = '60';
+    dimSlider.oninput();
+    assert.equal(preview.style.getPropertyValue('--wp-prev-dim'), '0.6');
+    const style = container.ownerDocument.getElementById('agy-wallpaper-studio-style') || container.ownerDocument.head.children[0];
+    assert.match(style.textContent, /\.wp-pl-strip\{display:grid;/, 'playlist strip wraps in a multi-row grid');
   });
 
   test('a remote origin is refused outright', async () => {
@@ -215,6 +232,8 @@ describe('noBackdropEngine + externalEngine', () => {
   test('hotkey recording is suspended/resumed on the host engine', async () => {
     const external = stubView();
     const { byKey } = await mountStudio({ noBackdropEngine: true, externalEngine: external });
+    byKey('nav-settings').dispatchEvent({ type: 'click' });
+    await new Promise(resolve => setTimeout(resolve, 10));
     const input = byKey('hotkey-toggleMute');
     assert.ok(input, 'a hotkey field is rendered');
     input.dispatchEvent({ type: 'focus' });
@@ -223,6 +242,97 @@ describe('noBackdropEngine + externalEngine', () => {
       ['setHotkeyRecording', true],
       ['setHotkeyRecording', false]
     ]);
+  });
+
+  test('💾 保存当前列表 writes the edited queue back into the loaded playlist', async () => {
+    const state = {
+      ...STATE,
+      activePlaylistId: 'pl_1',
+      activePlaylistIds: [ITEM(3).id, ITEM(1).id]
+    };
+    const { byKey, calls } = await mountStudio({ noBackdropEngine: true, externalEngine: stubView() }, { state });
+    const save = byKey('playlist-save-current');
+    assert.ok(save, 'the save-current button is always rendered in the playlist dock');
+    assert.equal(save.disabled, false);
+    save.dispatchEvent({ type: 'click' });
+    await new Promise(resolve => setTimeout(resolve, 30));
+    const body = JSON.parse(String(calls.filter(c => c.url.endsWith('/playlist')).at(-1).init.body));
+    assert.deepEqual(body, { action: 'save', playlistId: 'pl_1', name: 'List one' });
+  });
+
+  test('a library pick plays just that one and stops rotation; rotation is a playlist control', async () => {
+    const state = { ...STATE, autoRotateEnabled: true, activePlaylistIds: [ITEM(2).id, ITEM(3).id] };
+    const { byKey, calls } = await mountStudio({ noBackdropEngine: true, externalEngine: stubView() }, { state });
+    for (const gone of ['prev', 'next', 'random', 'swap', 'rename-' + ITEM(1).id, 'autoRotateScope']) {
+      assert.equal(byKey(gone), null, `${gone} is not on the library view`);
+    }
+    byKey(`pick-${ITEM(3).id}`).dispatchEvent({ type: 'click' });
+    await new Promise(resolve => setTimeout(resolve, 40));
+    const posts = calls.filter(c => c.init.method === 'POST').map(c => [c.url.split('/').pop(), JSON.parse(String(c.init.body))]);
+    assert.deepEqual(posts.find(([path]) => path === 'select'), ['select', { id: ITEM(3).id }]);
+    assert.deepEqual(posts.find(([path]) => path === 'config'), ['config', { patch: { autoRotateEnabled: false } }]);
+  });
+
+  test('▶ 轮播此列表 rotates through the playlist only', async () => {
+    const state = { ...STATE, autoRotateEnabled: false, activeId: ITEM(2).id, activePlaylistIds: [ITEM(2).id, ITEM(3).id] };
+    const { byKey, calls } = await mountStudio({ noBackdropEngine: true, externalEngine: stubView() }, { state });
+    assert.ok(byKey('autoRotateIntervalSec'), 'the interval sits above the playlist');
+    assert.ok(byKey('rotate-order-random'), 'and so does shuffle');
+    byKey('playlist-rotate').dispatchEvent({ type: 'click' });
+    await new Promise(resolve => setTimeout(resolve, 40));
+    const body = JSON.parse(String(calls.filter(c => c.url.endsWith('/config')).at(-1).init.body));
+    assert.deepEqual(body, { patch: { autoRotateEnabled: true, autoRotateScope: 'playlist' } });
+  });
+
+  test('🎞 只看视频 toggles video focus on the host engine', async () => {
+    const external = { ...stubView(), focus: false, canWebVideoFocus: () => true, async setWebVideoFocus(v) { this.focus = v; this.calls.push(['setWebVideoFocus', v]); return true; }, isWebVideoFocus() { return this.focus; } };
+    const state = { ...STATE, backdropMode: 'web', webUrl: 'https://example.com/clip' };
+    const { byKey } = await mountStudio({ noBackdropEngine: true, externalEngine: external }, { state });
+    byKey('web-video-focus').dispatchEvent({ type: 'click' });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(byKey('web-video-focus').getAttribute('aria-pressed'), 'true', 'the button shows the live state');
+    byKey('web-video-focus').dispatchEvent({ type: 'click' });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(external.calls.filter(c => c[0] === 'setWebVideoFocus'), [['setWebVideoFocus', true], ['setWebVideoFocus', false]]);
+  });
+
+  test('🎞 只看视频 says so plainly when the page is a plain iframe', async () => {
+    const external = { ...stubView(), canWebVideoFocus: () => false, setWebVideoFocus() { throw new Error('must not be called'); }, isWebVideoFocus: () => false };
+    const state = { ...STATE, backdropMode: 'web', webUrl: 'https://example.com/clip' };
+    const { byKey, nodes } = await mountStudio({ noBackdropEngine: true, externalEngine: external }, { state });
+    byKey('web-video-focus').dispatchEvent({ type: 'click' });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const toast = nodes().find(n => n.classList?.contains('wp-toast'));
+    assert.match(String(toast?.walk ? [...toast.walk()].map(n => n.textContent).join('') : ''), /AGY Lab/);
+  });
+
+  test('library first; layout sits with the playlist controls; import buttons live in the library bar', async () => {
+    const state = { ...STATE, activePlaylistIds: [ITEM(2).id, ITEM(3).id] };
+    const { byKey, nodes } = await mountStudio({ noBackdropEngine: true, externalEngine: stubView() }, { state });
+    const within = (ancestor, node) => { for (let n = node; n; n = n.parentNode) if (n === ancestor) return true; return false; };
+    const dock = byKey('playlist-dock');
+    const filterBar = nodes().find(n => n.classList?.contains('wp-filter-bar'));
+    const grid = nodes().find(n => n.classList?.contains('wp-grid'));
+    assert.ok(within(dock, byKey('layout-mode')), 'layout is in the playlist row');
+    for (const key of ['pick-local', 'sync-steam-we', 'import']) assert.ok(within(filterBar, byKey(key)), `${key} is in the library bar`);
+    assert.equal(byKey('playlist-add-active'), null, 'the card + is the one way to queue an item');
+    const order = nodes();
+    assert.ok(order.indexOf(grid) < order.indexOf(dock), 'the library comes before the playlist');
+  });
+
+  test('the Studio never calls prompt(), which Electron does not support', async () => {
+    const source = await readFile(UI_PATH, 'utf8');
+    assert.equal(/\bprompt\s*\?*\.?\s*\(/.test(source), false);
+  });
+
+  test('layout is one dropdown and hotkeys live on their own settings tab', async () => {
+    const { byKey, nodes } = await mountStudio({ noBackdropEngine: true, externalEngine: stubView() });
+    assert.equal(byKey('layout-mode')?.tagName, 'SELECT', 'layout modes are a single <select>, not a row of buttons');
+    assert.equal(byKey('hotkey-togglePause'), null, 'no hotkey rows on the library view');
+    byKey('nav-settings').dispatchEvent({ type: 'click' });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.ok(byKey('hotkey-togglePause'), 'hotkeys render on the settings tab');
+    assert.equal(nodes().some(n => n.dataset?.key === 'layout-mode'), false);
   });
 
   test('onStateSync forwards every successful state fetch and mutation', async () => {
