@@ -797,6 +797,94 @@ describe('cinema HUD and in-place fullscreen', () => {
     instance.dispose();
   });
 
+  test('ad-proof guest video picker locks onto a paused main movie over auto-playing sidebar/floating live ads', async () => {
+    const d = createDom();
+    let capturedScript = '';
+    const realCreate = d.doc.createElement;
+    d.doc.createElement = tag => {
+      const el = realCreate(tag);
+      if (String(tag).toLowerCase() === 'webview') {
+        el.loadURL = () => {};
+        el.setAudioMuted = () => {};
+        el.executeJavaScript = code => { capturedScript = code; return Promise.resolve(true); };
+      }
+      return el;
+    };
+    const instance = engine.api.createWallpaperEngine({ document: d.doc, window: d.win });
+    await instance.applyState({ enabled: true, backdropMode: 'web', webUrl: 'https://video.example.com/watch/3', items: [], activeId: '' });
+    d.doc.getElementById('agy-wp-web-frame').dispatchEvent({ type: 'dom-ready' });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.ok(capturedScript.includes('__agyAuroraWebMedia'), 'background-play media bridge arms on dom-ready');
+
+    // Run the real guest bridge script against a realistic page with 1 paused movie + 2 playing live ads.
+    const makeMockVideo = ({ id, width, height, left, duration, paused, readyState = 4, parentTag = 'DIV', parentClass = '' }) => {
+      const parent = { tagName: parentTag, className: parentClass, id: '', parentElement: null, getAttribute: () => null };
+      const v = {
+        id,
+        tagName: 'VIDEO',
+        isConnected: true,
+        clientWidth: width,
+        clientHeight: height,
+        videoWidth: width,
+        videoHeight: height,
+        duration,
+        currentTime: 13,
+        paused,
+        ended: false,
+        muted: false,
+        volume: 1,
+        playbackRate: 1,
+        readyState,
+        currentSrc: `https://cdn.example.com/${id}.m3u8`,
+        parentElement: parent,
+        getAttribute: () => null,
+        getBoundingClientRect: () => ({ left, top: 80, width, height }),
+        closest: sel => (parentClass.includes('plyr') && sel.includes('.plyr') ? parent : null),
+        pause() { this.paused = true; },
+        play() { this.paused = false; return Promise.resolve(); }
+      };
+      return v;
+    };
+    const sidebarAd = makeMockVideo({ id: 'sidebar-live', width: 280, height: 220, left: 960, duration: Infinity, paused: false, parentTag: 'ASIDE', parentClass: 'sidebar' });
+    const cornerAd = makeMockVideo({ id: 'corner-live', width: 140, height: 120, left: 1120, duration: Infinity, paused: false, parentClass: 'floating-popup' });
+    const mainMovie = makeMockVideo({ id: 'main-movie', width: 820, height: 460, left: 40, duration: 1757, paused: true, parentClass: 'plyr' });
+
+    const guestWin = {
+      innerWidth: 1280,
+      innerHeight: 720,
+      addEventListener() {},
+      removeEventListener() {}
+    };
+    const guestDoc = {
+      title: 'Main Movie',
+      hidden: false,
+      activeElement: null,
+      body: {},
+      documentElement: {},
+      querySelectorAll: sel => (sel === 'video' ? [sidebarAd, cornerAd, mainMovie] : []),
+      addEventListener() {},
+      removeEventListener() {}
+    };
+    new Function('window', 'document', 'getComputedStyle', 'setTimeout', capturedScript)(
+      guestWin,
+      guestDoc,
+      el => ({ position: el.className?.includes('floating') ? 'fixed' : 'static' }),
+      fn => { fn(); return 0; }
+    );
+
+    const picked = guestWin.__agyAuroraWebMedia.pick();
+    assert.equal(picked.id, 'main-movie', 'paused main movie beats playing sidebar and corner live ads');
+
+    guestWin.__agyAuroraWebMedia.pauseOtherVideos(picked);
+    assert.equal(sidebarAd.paused, true, 'sidebar live ad is paused');
+    assert.equal(cornerAd.paused, true, 'floating corner ad is paused');
+
+    await guestWin.__agyAuroraWebMedia.ensurePlaying();
+    assert.equal(mainMovie.paused, false, 'ensurePlaying resumes the main movie');
+
+    instance.dispose();
+  });
+
   test('a plain browser keeps the iframe, where video focus is reported unavailable', async () => {
     const { instance } = engineWithVideo();
     await instance.applyState({ enabled: true, backdropMode: 'web', webUrl: 'https://example.com/page', items: [], activeId: '' });

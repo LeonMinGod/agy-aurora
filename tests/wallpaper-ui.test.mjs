@@ -296,6 +296,41 @@ describe('noBackdropEngine + externalEngine', () => {
     assert.deepEqual(external.calls.filter(c => c[0] === 'setWebVideoFocus'), [['setWebVideoFocus', true], ['setWebVideoFocus', false]]);
   });
 
+  test('⛶ 设为全屏壁纸 focuses & auto-plays the main video without reloading and never drops 1st click on pointerdown', async () => {
+    const focusOpts = [];
+    const external = {
+      ...stubView(),
+      focus: false,
+      canWebVideoFocus: () => true,
+      async setWebVideoFocus(v, opts) { this.focus = v; focusOpts.push([v, opts]); return true; },
+      isWebVideoFocus() { return this.focus; },
+      setWebViewportRect(r) { this.calls.push(['setWebViewportRect', r]); }
+    };
+    let closed = 0;
+    const state = { ...STATE, backdropMode: 'web', webUrl: 'https://example.com/watch' };
+    const { byKey, calls, container } = await mountStudio({
+      noBackdropEngine: true,
+      externalEngine: external,
+      onClose: () => { closed += 1; }
+    }, { state });
+
+    const root = container.querySelector('.wp-studio');
+    const btn = byKey('web-to-wallpaper');
+    assert.ok(btn, 'web-to-wallpaper button exists');
+    // Simulate mousedown returning focus from <webview> before click completes.
+    root.dispatchEvent({ type: 'pointerdown' });
+    container.ownerDocument.defaultView.dispatchEvent({ type: 'focus' });
+    assert.equal(byKey('web-to-wallpaper'), btn, 'button DOM is NOT destroyed mid-click');
+    container.ownerDocument.defaultView.dispatchEvent({ type: 'pointerup' });
+
+    const webCallsBefore = calls.filter(c => String(c.url).endsWith('/web')).length;
+    btn.dispatchEvent({ type: 'click' });
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(calls.filter(c => String(c.url).endsWith('/web')).length, webCallsBefore, 'does NOT reload/re-navigate when URL was not edited');
+    assert.deepEqual(focusOpts, [[true, { autoPlay: true, onlyIfFound: true }]], 'engages video focus with autoPlay');
+    assert.equal(closed, 1, 'closes overlay straight into fullscreen wallpaper');
+  });
+
   test('🎞 只看视频 says so plainly when the page is a plain iframe', async () => {
     const external = { ...stubView(), canWebVideoFocus: () => false, setWebVideoFocus() { throw new Error('must not be called'); }, isWebVideoFocus: () => false };
     const state = { ...STATE, backdropMode: 'web', webUrl: 'https://example.com/clip' };
