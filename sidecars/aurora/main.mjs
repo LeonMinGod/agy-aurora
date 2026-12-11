@@ -28,9 +28,17 @@ import { detectLayout, pluginDataDir, resolveDevToolsPortFiles } from '../../lib
 import { createWallpaperAutoRotator, createWallpaperStore } from '../../lib/wallpaper-store.mjs';
 import { createWallpaperHttpHandler } from '../../lib/wallpaper-http.mjs';
 import { hashSource, startWindowBridge } from '../../lib/window-bridge.mjs';
+import { findPreloadJs, renderAuxPaneHtml } from '../../lib/aux-pane.mjs';
 
 const LOOPBACK = '127.0.0.1';
 const DEFAULT_LANGUAGE = 'zh-CN';
+const VERSION = (() => {
+  try {
+    return JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))?.version || '1.2.5';
+  } catch {
+    return '1.2.5';
+  }
+})();
 
 function readFirstEnv(env, names) {
   for (const name of names) {
@@ -193,6 +201,13 @@ export async function startWallpaperMediaServer(opts = {}) {
     return (url.searchParams.get('token') || '').trim();
   }
 
+  const preloadJs = findPreloadJs(env);
+
+  function isLoopbackHostHeader(req) {
+    const raw = String(req.headers?.host || '').trim().toLowerCase();
+    return /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/.test(raw);
+  }
+
   const server = createServer((req, res) => {
     let url;
     try {
@@ -208,10 +223,63 @@ export async function startWallpaperMediaServer(opts = {}) {
       // `/api/wallpaper`; it performs its own ticket/master-token checks.
       if (await handler(req, res, url)) return;
 
+      if (!isLoopbackHostHeader(req)) {
+        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: false, error: 'Forbidden host' }));
+        return;
+      }
+
+      // Native sidecar Aux Pane routes (no X-Frame-Options so AGY Lab / Antigravity
+      // can frame them in the right-hand plugin pane; contains zero secrets).
+      if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname === '/preload.js') {
+        const body = Buffer.from(preloadJs, 'utf8');
+        res.writeHead(200, {
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Content-Length': String(body.length),
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'Referrer-Policy': 'no-referrer'
+        });
+        res.end(req.method === 'HEAD' ? undefined : body);
+        return;
+      }
+      if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname === '/aux') {
+        const html = renderAuxPaneHtml({ version: VERSION, language });
+        const body = Buffer.from(html, 'utf8');
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Length': String(body.length),
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'Referrer-Policy': 'no-referrer'
+        });
+        res.end(req.method === 'HEAD' ? undefined : body);
+        return;
+      }
+
       const provided = readToken(req, url);
       if (!matchesMasterToken(provided) && !handler.verifyStudioToken?.(provided)) {
         res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
         res.end(JSON.stringify({ ok: false, error: 'Unauthorized' }));
+        return;
+      }
+
+      if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname === '/api/aurora/status') {
+        const payload = {
+          ok: true,
+          version: VERSION,
+          layout,
+          windowBridgeEnabled,
+          bridge: bridge ? bridge.getStatus() : { enabled: false, state: 'disabled' }
+        };
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(req.method === 'HEAD' ? undefined : JSON.stringify(payload));
+        return;
+      }
+      if (req.method === 'POST' && url.pathname === '/api/aurora/open-studio') {
+        const opened = bridge ? await bridge.openStudio() : false;
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: true, opened }));
         return;
       }
 

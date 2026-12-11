@@ -171,6 +171,32 @@ describe('studio and API over the sidecar', () => {
     assert.equal(res.status, 404);
   });
 
+  test('aux pane /aux and /preload.js render without X-Frame-Options while /api/aurora/* enforces auth', async () => {
+    const auxRes = await fetch(`${base}/aux`);
+    assert.equal(auxRes.status, 200);
+    assert.equal(auxRes.headers.get('x-frame-options'), null, 'aux pane must be framable by AGY Lab');
+    const html = await auxRes.text();
+    assert.match(html, /AGY 极光炫影/);
+    assert.match(html, /\/preload\.js/);
+    assert.match(html, /btn-open-studio/);
+
+    const preloadRes = await fetch(`${base}/preload.js`);
+    assert.equal(preloadRes.status, 200);
+    assert.match(String(preloadRes.headers.get('content-type')), /javascript/);
+
+    assert.equal((await fetch(`${base}/api/aurora/status`)).status, 401);
+    const stRes = await fetch(`${base}/api/aurora/status`, { headers: auth });
+    assert.equal(stRes.status, 200);
+    const stJson = await stRes.json();
+    assert.equal(stJson.ok, true);
+    assert.equal(stJson.version, '1.2.5');
+
+    assert.equal((await fetch(`${base}/api/aurora/open-studio`, { method: 'POST' })).status, 401);
+    const openRes = await fetch(`${base}/api/aurora/open-studio`, { method: 'POST', headers: auth });
+    assert.equal(openRes.status, 200);
+    assert.equal((await openRes.json()).ok, true);
+  });
+
   test('a foreign Host header is refused', async () => {
     const http = await import('node:http');
     const status = await new Promise((resolve, reject) => {
@@ -574,7 +600,7 @@ describe('installer', () => {
 
       const manifest = JSON.parse(await readFile(join(result.dest, 'plugin.json'), 'utf8'));
       assert.equal(manifest.name, 'agy-aurora');
-      assert.equal(manifest.version, '1.2.4');
+      assert.equal(manifest.version, '1.2.5');
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -654,7 +680,7 @@ describe('installer', () => {
     }
   });
 
-  test('a clean install ships the Studio UI, the client and v1.2.4 manifests', async () => {
+  test('a clean install ships the Studio UI, the client and v1.2.5 manifests', async () => {
     const root = await mkdtemp(join(tmpdir(), 'agy-aurora-installer-'));
     try {
       const { readdir, readFile } = await import('node:fs/promises');
@@ -665,9 +691,10 @@ describe('installer', () => {
       const pkg = JSON.parse(await readFile(join(result.dest, 'package.json'), 'utf8'));
       const plugin = JSON.parse(await readFile(join(result.dest, 'plugin.json'), 'utf8'));
       const sidecar = JSON.parse(await readFile(join(result.dest, 'sidecars', 'aurora', 'sidecar.json'), 'utf8'));
-      assert.equal(pkg.version, '1.2.4');
-      assert.equal(plugin.version, '1.2.4');
-      assert.equal(sidecar.version, '1.2.4');
+      assert.equal(pkg.version, '1.2.5');
+      assert.equal(plugin.version, '1.2.5');
+      assert.equal(sidecar.version, '1.2.5');
+      assert.equal(sidecar.ui_config?.views?.[0]?.path, '/aux', 'aux pane mounts the dedicated framable status/remote route');
       assert.equal(sidecar.env.AGY_AURORA_WINDOW_BRIDGE, '1', 'the main-window bridge is armed');
 
       // The installed runtime files the bridge injects must all be present.
