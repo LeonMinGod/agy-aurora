@@ -936,6 +936,52 @@ describe('cinema HUD and in-place fullscreen', () => {
     assert.equal(d.doc.getElementById('agy-wp-web-frame'), null, 'nothing is mounted for an unsafe URL');
     instance.dispose();
   });
+
+  test('HUD peek mode survives closing or auto-hiding the floating HUD, and exits on Esc or Alt+V', async () => {
+    const { d, instance } = engineWithVideo();
+    const find = (node, pred) => {
+      if (pred(node)) return node;
+      for (const child of node.children || []) { const hit = find(child, pred); if (hit) return hit; }
+      return null;
+    };
+    try {
+      await instance.applyState({ enabled: true, items: [landscapeItem], activeId: landscapeItem.id, layoutMode: 'cover' });
+
+      assert.equal(instance.showCinemaHud(false), true);
+      const hud = d.body.children.find(c => c.id === 'agy-wallpaper-cinema-hud');
+      const peekBtn = find(hud, n => n.getAttribute?.('data-action') === 'peek');
+      const closeBtn = find(hud, n => n.getAttribute?.('data-action') === 'close');
+      assert.ok(peekBtn && closeBtn);
+
+      // Turn on Peek via HUD eye button
+      peekBtn.dispatchEvent({ type: 'click' });
+      assert.equal(d.documentElement.dataset.agyWpPeek, 'on', 'peek engages');
+
+      // Auto-hide after pointerleave must NOT cancel Peek
+      hud.dispatchEvent({ type: 'mouseleave' });
+      await new Promise(resolve => setTimeout(resolve, 980));
+      assert.equal(hud.dataset.open, 'false', 'HUD auto-hides after pointerleave');
+      assert.equal(d.documentElement.dataset.agyWpPeek, 'on', 'auto-hiding the HUD preserves peek mode');
+
+      // Re-open HUD and click X close button: still preserves Peek
+      assert.equal(instance.showCinemaHud(true), true);
+      closeBtn.dispatchEvent({ type: 'click' });
+      assert.equal(hud.dataset.open, 'false', 'clicking close hides the HUD');
+      assert.equal(d.documentElement.dataset.agyWpPeek, 'on', 'closing the HUD preserves peek mode');
+
+      // Esc exits Peek even while the HUD is already hidden
+      d.dispatchTo('doc', 'keydown', { code: 'Escape', key: 'Escape', target: d.body });
+      assert.equal(d.documentElement.dataset.agyWpPeek, undefined, 'Esc exits peek mode cleanly');
+
+      // Alt+V toggles Peek on and off independently
+      d.dispatchTo('doc', 'keydown', { code: 'KeyV', key: 'v', altKey: true, target: d.body });
+      assert.equal(d.documentElement.dataset.agyWpPeek, 'on', 'Alt+V turns peek on');
+      d.dispatchTo('doc', 'keydown', { code: 'KeyV', key: 'v', altKey: true, target: d.body });
+      assert.equal(d.documentElement.dataset.agyWpPeek, undefined, 'Alt+V turns peek off');
+    } finally {
+      instance.dispose();
+    }
+  });
 });
 
 // --- custom hotkeys -------------------------------------------------------

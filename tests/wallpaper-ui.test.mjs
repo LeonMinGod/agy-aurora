@@ -155,18 +155,18 @@ describe('loopback apiBase support', () => {
     assert.ok(cards.every(card => card.querySelector('.wp-thumb')), 'every card has a thumbnail element');
   });
 
-  test('settings tab includes a live effect preview and hold-to-peek control', async () => {
-    const external = stubView();
-    const { byKey, container } = await mountStudio({ noBackdropEngine: true, externalEngine: external });
+  test('settings tab streams dim/blur changes live to the host engine and exposes the split-view styles', async () => {
+    const applied = [];
+    const external = { ...stubView(), applyState(s) { applied.push(s); return Promise.resolve(); } };
+    const { byKey, container, dom } = await mountStudio({ noBackdropEngine: true, externalEngine: external });
     byKey('nav-settings').dispatchEvent({ type: 'click' });
     await new Promise(resolve => setTimeout(resolve, 10));
-    const preview = byKey('settings-preview');
-    assert.ok(preview, 'settings tab renders a live preview stage');
-    assert.ok(byKey('settings-peek-hold'), 'settings tab includes a hold-to-peek button');
+    assert.ok(byKey('settings-split'), 'settings tab renders the left-frosted / right-open split layout');
+    assert.equal(dom.documentElement.dataset.agyAuroraSettingsLive, 'on', 'live split view attribute is armed');
     const dimSlider = byKey('dimOpacity');
     dimSlider.value = '60';
     dimSlider.oninput();
-    assert.equal(preview.style.getPropertyValue('--wp-prev-dim'), '0.6');
+    assert.equal(applied.at(-1)?.dimOpacity, 0.6, 'dragging dim streams straight to the live host engine');
     const style = container.ownerDocument.getElementById('agy-wallpaper-studio-style') || container.ownerDocument.head.children[0];
     assert.match(style.textContent, /\.wp-pl-strip\{display:grid;/, 'playlist strip wraps in a multi-row grid');
   });
@@ -368,6 +368,41 @@ describe('noBackdropEngine + externalEngine', () => {
     await new Promise(resolve => setTimeout(resolve, 10));
     assert.ok(byKey('hotkey-togglePause'), 'hotkeys render on the settings tab');
     assert.equal(nodes().some(n => n.dataset?.key === 'layout-mode'), false);
+  });
+
+  test('Settings tab uses a half-frosted split view that drops the overlay blur for live full-backdrop preview', async () => {
+    const dockCalls = [];
+    const external = {
+      ...stubView(),
+      setWebViewportRect(rect) { dockCalls.push(rect); }
+    };
+    const state = { ...STATE, backdropMode: 'web', webUrl: 'https://www.bilibili.com/video/BV1test' };
+    const { byKey, dom, handle } = await mountStudio({ noBackdropEngine: true, externalEngine: external }, { state });
+
+    assert.equal(dom.documentElement.dataset.agyAuroraSettingsLive, undefined, 'not active on browser tab');
+
+    // Switch to Settings tab: sets live split attribute and keeps webview full-screen behind the clear right half
+    byKey('nav-settings').dispatchEvent({ type: 'click' });
+    await new Promise(resolve => setTimeout(resolve, 15));
+
+    assert.equal(dom.documentElement.dataset.agyAuroraSettingsLive, 'on', 'settings tab drops full-pane blur glass');
+    assert.ok(byKey('settings-split'), 'settings uses left-frosted / right-open split layout');
+    assert.equal(byKey('settings-preview'), null, 'no fake wireframe preview box');
+    assert.equal(byKey('settings-peek-hold'), null, 'no redundant hold-to-peek button');
+    assert.equal(dockCalls.at(-1), null, 'webview expands to full screen behind the split Settings view');
+
+    // Hiding the overlay or switching away clears the live split attribute
+    handle.onVisibilityChange(false);
+    assert.equal(dom.documentElement.dataset.agyAuroraSettingsLive, undefined, 'hiding overlay clears split attribute');
+
+    handle.onVisibilityChange(true);
+    assert.equal(dom.documentElement.dataset.agyAuroraSettingsLive, 'on', 're-opening on settings restores split attribute');
+
+    byKey('nav-wallpaper').dispatchEvent({ type: 'click' });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(dom.documentElement.dataset.agyAuroraSettingsLive, undefined, 'leaving settings restores full glass');
+
+    handle.dispose();
   });
 
   test('onStateSync forwards every successful state fetch and mutation', async () => {

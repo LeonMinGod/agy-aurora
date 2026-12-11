@@ -37,6 +37,24 @@ player over HTTP Range requests. **File size is irrelevant; disk cost is always 
 
 ---
 
+## 📸 Screenshots
+
+> Full-window live web / local video backdrop + frosted glass shell + `Ctrl+Alt` Aurora Cinema HUD + persistent `👁 Peek` mode:
+
+### Full-Window Live Backdrop & `Ctrl+Alt` Aurora Cinema HUD
+
+![Full-window live backdrop and Aurora Cinema HUD](docs/previews/cinema-hud.jpg)
+
+### Code & Chat Over Live Video (Dedicated Sidebar Entry + Frosted Shell)
+
+![Code and chat over live video](docs/previews/workspace-backdrop.jpg)
+
+### `👁 Peek` Mode + Freely Draggable Cinema HUD
+
+![Peek mode with draggable Cinema HUD](docs/previews/peek-mode-draggable-hud.jpg)
+
+---
+
 ## Features
 
 ### 🎬 Local media (zero-copy, no size limit)
@@ -120,7 +138,7 @@ Hold **`Ctrl+Alt`** to summon a floating control bar (works during video playbac
 - **Volume / mute**: drag to set, `↑/↓` adjusts by 10%.
 - **Source switching**: pick which of the three videos in mixed triptych the HUD controls.
 - **📌 Pin**: `Ctrl+Alt+P` keeps the bar open after you release the chord.
-- **👁 Peek**: `Alt+V` fades the UI to 12% for distraction-free viewing; `Esc` restores it.
+- **👁 Peek**: `Alt+V` or the eye button fades the UI to 12% for distraction-free viewing; auto-hiding or closing the floating HUD does **not** cancel Peek — click the eye again, press `Alt+V`, or press `Esc` to restore.
 
 ### 🖥️ In-place fullscreen
 
@@ -132,7 +150,7 @@ loggable-in, fullscreen-able page, with a `返回写代码 (Esc)` bar on top.
 - Iframes always carry `sandbox`; known players use `referrerpolicy="strict-origin"`,
   everything else gets `no-referrer`.
 
-### ⌨️ 11 customizable hotkeys
+### ⌨️ 12 customizable hotkeys
 
 Every action can be re-recorded in the Studio's hotkey recorder, or **left empty to unbind**.
 
@@ -147,6 +165,7 @@ Every action can be re-recorded in the Studio's hotkey recorder, or **left empty
 | `togglePeek` | `Alt+V` | Fade the UI to watch a clip |
 | `toggleWebInteract` | `Alt+W` | In-place fullscreen / exit |
 | `toggleMode` | `Alt+B` | Wallpaper ⇄ web mode |
+| `togglePanel` | `Alt+A` | Toggle the AGY Aurora control panel |
 | `seekForward` | `Ctrl+Alt+ArrowRight` | Forward 10 s (`Shift` 30 s) |
 | `seekBackward` | `Ctrl+Alt+ArrowLeft` | Back 10 s (`Shift` 30 s) |
 
@@ -202,12 +221,13 @@ no longer borrows another plugin's data directory. Once installed it:
 > retries, and **the Studio keeps working exactly as before**. Disable it outright with
 > `AGY_AURORA_WINDOW_BRIDGE=0`.
 
-### ✨ Redesigned 3-Tab Studio + Real Built-in Browser + Web Video HUD (v1.2.0)
+### ✨ Redesigned 3-Tab Studio + Real Built-in Browser + Aurora Cinema Player (v1.2.0 – v1.2.3)
 
 - **Clean 3-tab layout (`Library` / `Browser` / `Settings`)**: single layout dropdown, full-row responsive pagination with zero trailing gaps, multi-row playlist grid with always-visible `💾 Save current` and newest-first prepend.
-- **Real `<webview>` built-in browser**: renders ordinary video sites in an isolated `persist:agy-aurora` partition with `🎞 Video only` focus mode and zero-reload `⛶ Set as Wallpaper` transition.
-- **Full `Ctrl+Alt` Cinema HUD for web videos**: draggable seek bar, `-30s / -10s / Play-Pause / +10s / +30s`, volume, playback speed, in-place reload, draggable remembered position, and a one-click `✦ Panel` button.
-- **Live 16:9 preview in Settings + `👁 Hold to peek`**: see dim, blur, fit position and glass shell updates live at 60 fps.
+- **Real `<webview>` built-in browser**: renders ordinary video sites in an isolated `persist:agy-aurora` partition with ad-proof main-video targeting, `🎞 Video only` focus mode, zero-reload `⛶ Set as Wallpaper` auto-play transition, and background anti-pause protection.
+- **Sleek `Ctrl+Alt` Cinema HUD**: minimalist 3-row floating player with inline SVG icons, flanking timecodes, aurora-gradient scrubber, centered hero play button, volume/speed controls, freely draggable remembered position, and persistent `👁 Peek` mode that stays active even after the HUD auto-hides.
+- **Split-view Settings (frosted left / crystal-clear live right)**: no fake preview box or hold-to-peek hack — controls and hotkeys live in the frosted left half while the right half stays 100% open to the real live wallpaper/web video and frosted workspace shell as you drag dim, blur, fit position, or glass toggles.
+- **Global `Alt+A` panel shortcut & exact window bounds**: 12 customizable hotkeys, single-click auto-dismiss when navigating to another sidebar conversation, and flush overlay bounds that never overlap the sidebar or titlebar.
 - **`Alt+A` global panel hotkey & pixel-aligned overlay**: 12 customizable hotkeys, single-click auto-close on any sidebar conversation, and automatic sidebar/titlebar alignment.
 
 ---

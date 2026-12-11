@@ -574,7 +574,7 @@ describe('installer', () => {
 
       const manifest = JSON.parse(await readFile(join(result.dest, 'plugin.json'), 'utf8'));
       assert.equal(manifest.name, 'agy-aurora');
-      assert.equal(manifest.version, '1.2.2');
+      assert.equal(manifest.version, '1.2.3');
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -654,7 +654,7 @@ describe('installer', () => {
     }
   });
 
-  test('a clean install ships the Studio UI, the client and v1.2.2 manifests', async () => {
+  test('a clean install ships the Studio UI, the client and v1.2.3 manifests', async () => {
     const root = await mkdtemp(join(tmpdir(), 'agy-aurora-installer-'));
     try {
       const { readdir, readFile } = await import('node:fs/promises');
@@ -665,9 +665,9 @@ describe('installer', () => {
       const pkg = JSON.parse(await readFile(join(result.dest, 'package.json'), 'utf8'));
       const plugin = JSON.parse(await readFile(join(result.dest, 'plugin.json'), 'utf8'));
       const sidecar = JSON.parse(await readFile(join(result.dest, 'sidecars', 'aurora', 'sidecar.json'), 'utf8'));
-      assert.equal(pkg.version, '1.2.2');
-      assert.equal(plugin.version, '1.2.2');
-      assert.equal(sidecar.version, '1.2.2');
+      assert.equal(pkg.version, '1.2.3');
+      assert.equal(plugin.version, '1.2.3');
+      assert.equal(sidecar.version, '1.2.3');
       assert.equal(sidecar.env.AGY_AURORA_WINDOW_BRIDGE, '1', 'the main-window bridge is armed');
 
       // The installed runtime files the bridge injects must all be present.
