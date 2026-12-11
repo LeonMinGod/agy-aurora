@@ -391,6 +391,12 @@ describe('noBackdropEngine + externalEngine', () => {
     assert.equal(byKey('settings-peek-hold'), null, 'no redundant hold-to-peek button');
     assert.equal(dockCalls.at(-1), null, 'webview expands to full screen behind the split Settings view');
 
+    // Web mode omits wallpaper-only settings (fitPosition, triptychEconomy, local pause toggles)
+    assert.ok(byKey('dimOpacity') && byKey('blurPx') && byKey('glassShell') && byKey('volume') && byKey('playbackRate'));
+    for (const wpOnly of ['fitPosition', 'triptychEconomy', 'pauseOnBlur', 'pauseOnHidden', 'respectReducedMotion']) {
+      assert.equal(byKey(wpOnly), null, `${wpOnly} is hidden in landscape webview mode`);
+    }
+
     // Hiding the overlay or switching away clears the live split attribute
     handle.onVisibilityChange(false);
     assert.equal(dom.documentElement.dataset.agyAuroraSettingsLive, undefined, 'hiding overlay clears split attribute');

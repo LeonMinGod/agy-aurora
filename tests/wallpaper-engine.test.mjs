@@ -982,6 +982,45 @@ describe('cinema HUD and in-place fullscreen', () => {
       instance.dispose();
     }
   });
+
+  test('webview hides guest scrollbars in fullscreen backdrop, switches to dark slim scrollbar when docked, and video-focus never overrides html/body overflow', async () => {
+    const d = createDom();
+    const execs = [];
+    const realCreate = d.doc.createElement;
+    d.doc.createElement = tag => {
+      const el = realCreate(tag);
+      if (String(tag).toLowerCase() === 'webview') {
+        el.loadURL = () => {};
+        el.setAudioMuted = () => {};
+        el.executeJavaScript = code => { execs.push(code); return Promise.resolve(true); };
+      }
+      return el;
+    };
+    const instance = engine.api.createWallpaperEngine({ document: d.doc, window: d.win });
+    try {
+      await instance.applyState({ enabled: true, backdropMode: 'web', webUrl: 'https://video.example.com/watch/9', items: [], activeId: '' });
+      d.doc.getElementById('agy-wp-web-frame').dispatchEvent({ type: 'dom-ready' });
+      await new Promise(resolve => setTimeout(resolve, 10));
+      assert.match(execs.at(-1), /armBackgroundPlay\("hidden"\)/, 'fullscreen web backdrop hides page scrollbars on dom-ready');
+
+      // Docking into Built-in Browser switches to sleek dark scrollbar
+      instance.setWebViewportRect({ left: 40, top: 80, width: 900, height: 520 });
+      assert.match(execs.at(-1), /setScrollbarMode\("dark"\)/, 'docked browser uses dark slim scrollbar');
+
+      // Undocking back to fullscreen wallpaper hides scrollbar again
+      instance.setWebViewportRect(null);
+      assert.match(execs.at(-1), /setScrollbarMode\("hidden"\)/, 'undocking hides scrollbar again');
+
+      // Video focus script must never tag html/body with path (which previously reset overflow:visible and leaked a white scrollbar)
+      await instance.setWebVideoFocus(true);
+      const focusCode = execs.at(-1);
+      assert.match(focusCode, /el !== document\.body && el !== document\.documentElement/, 'ancestor walk stops before body/html');
+      assert.match(focusCode, /::-webkit-scrollbar\{display:none!important;width:0!important;height:0!important\}/, 'focus CSS hides webkit scrollbars');
+      assert.match(focusCode, /width:100%!important;height:100%!important/, 'focus video uses exact 100% bounds instead of 100vw');
+    } finally {
+      instance.dispose();
+    }
+  });
 });
 
 // --- custom hotkeys -------------------------------------------------------
