@@ -507,3 +507,134 @@ describe('removal safety', () => {
     assert.equal(state.playlists[0].name, 'Persisted');
   });
 });
+
+// --- multi-process coherence ----------------------------------------------
+
+/** Resolve once `predicate()` is true, or reject after `timeoutMs`. */
+function waitFor(predicate, { timeoutMs = 5000, intervalMs = 10, label = 'condition' } = {}) {
+  return new Promise((resolve, reject) => {
+    const started = Date.now();
+    const tick = () => {
+      let value;
+      try {
+        value = predicate();
+      } catch (error) {
+        reject(error);
+        return;
+      }
+      if (value) {
+        resolve(value);
+        return;
+      }
+      if (Date.now() - started > timeoutMs) {
+        reject(new Error(`Timed out after ${timeoutMs}ms waiting for ${label}`));
+        return;
+      }
+      setTimeout(tick, intervalMs).unref?.();
+    };
+    tick();
+  });
+}
+
+describe('multi-process store sync', () => {
+  test('a second store on the same data dir sees a mutation made by the first', async () => {
+    const primary = await makeStore();
+    const studio = await makeStore();
+
+    const src = join(mediaDir, 'synced.png');
+    await writeFile(src, PNG_BYTES);
+
+    // Prime the studio's cached signature so the external write is detectable.
+    assert.equal((await studio.getState()).items.length, 0);
+
+    await primary.linkLocalFiles([src], { activate: true });
+
+    const state = await studio.getState();
+    assert.equal(state.items.length, 1, 'the studio re-read the external index');
+    assert.equal(state.activeId, state.items[0].id);
+  });
+
+  test('watchExternal fires with the exact new state and survives a second write', async () => {
+    const primary = await makeStore();
+    const follower = await makeStore();
+    const seen = [];
+    const stop = follower.watchExternal(state => seen.push(state), { debounceMs: 20 });
+
+    try {
+      assert.equal((await follower.getState()).items.length, 0);
+
+      const first = join(mediaDir, 'watch-a.png');
+      const second = join(mediaDir, 'watch-b.png');
+      await writeFile(first, PNG_BYTES);
+      await writeFile(second, PNG_BYTES);
+
+      const { imported } = await primary.linkLocalFiles([first], { activate: true });
+      await waitFor(() => seen.length >= 1, { label: 'first external change' });
+      assert.equal(seen.at(-1).items.length, 1);
+      assert.equal(seen.at(-1).activeId, imported[0].id);
+
+      await primary.linkLocalFiles([second], { activate: true });
+      await waitFor(() => seen.at(-1).items.length === 2, { label: 'second external change' });
+      assert.equal(seen.at(-1).items.length, 2);
+    } finally {
+      stop();
+    }
+  });
+
+  test('watchExternal ignores this store\'s own writes and stop() is idempotent', async () => {
+    const own = await makeStore();
+    let calls = 0;
+    const stop = own.watchExternal(() => { calls += 1; }, { debounceMs: 20 });
+    try {
+      const src = join(mediaDir, 'self.png');
+      await writeFile(src, PNG_BYTES);
+      await own.linkLocalFiles([src], { activate: true });
+      await new Promise(resolve => setTimeout(resolve, 300).unref?.());
+      assert.equal(calls, 0, 'own writes are adopted, not reported as external');
+    } finally {
+      stop();
+      stop();
+    }
+  });
+
+  test('an external rewrite is picked up before the next mutation persists', async () => {
+    const primary = await makeStore();
+    const studio = await makeStore();
+
+    const a = join(mediaDir, 'mut-a.png');
+    const b = join(mediaDir, 'mut-b.png');
+    await writeFile(a, PNG_BYTES);
+    await writeFile(b, PNG_BYTES);
+
+    const { imported: firstItems } = await primary.linkLocalFiles([a], { activate: true });
+    assert.equal((await studio.getState()).items.length, 1);
+
+    // The studio must not resurrect a stale index when it writes next.
+    await primary.linkLocalFiles([b], { activate: true });
+    const afterStudioWrite = await studio.playlist({ action: 'clear' });
+    assert.equal(afterStudioWrite.items.length, 2, 'both externally added items survive');
+
+    const verified = await primary.getState();
+    assert.equal(verified.items.length, 2);
+    assert.ok(verified.items.some(item => item.id === firstItems[0].id));
+  });
+
+  test('a store that never loaded still detects an existing index', async () => {
+    const src = join(mediaDir, 'fresh.png');
+    await writeFile(src, PNG_BYTES);
+    await store.linkLocalFiles([src], { activate: true });
+
+    const late = await makeStore();
+    const seen = [];
+    const stop = late.watchExternal(state => seen.push(state), { debounceMs: 20 });
+    try {
+      const other = join(mediaDir, 'fresh-2.png');
+      await writeFile(other, PNG_BYTES);
+      await store.linkLocalFiles([other], { activate: true });
+      await waitFor(() => seen.length >= 1, { label: 'late subscriber change' });
+      assert.equal(seen.at(-1).items.length, 2);
+    } finally {
+      stop();
+    }
+  });
+});

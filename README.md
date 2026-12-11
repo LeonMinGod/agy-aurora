@@ -227,6 +227,8 @@ npm start
 | `SIDECAR_UI_PORT` / `PORT` | 指定监听端口（`0` = 随机） |
 | `SIDECAR_UI_TOKEN` | 指定访问 token（Antigravity 会自动注入） |
 | `AGY_AURORA_DATA_DIR` | 覆盖数据目录 |
+| `AGY_AURORA_PASSIVE_ROTATOR` | 设为 `1` 时不再武装本地自动轮换定时器（由主进程统一tick，避免重复轮换） |
+| `AGY_AURORA_MUTE_STUDIO_PREVIEW` | 设为 `1` 时静音 Studio 侧本地预览，避免同一媒体文件出现二次音频回声 |
 | `AGY_LAB_GEMINI_DIR` | 覆盖 Antigravity 配置根目录 |
 | `FFMPEG_PATH` / `FFPROBE_PATH` | 指定 ffmpeg / ffprobe 可执行文件 |
 

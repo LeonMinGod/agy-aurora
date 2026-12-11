@@ -337,3 +337,200 @@ describe('repository hygiene', () => {
     assert.deepEqual(hits, [], `personal path leakage: ${hits.join('; ')}`);
   });
 });
+
+describe('multi-process deployment flags', () => {
+  const PNG = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+    'base64'
+  );
+
+  /**
+   * Boot a real server on a private temp data dir and return its handles.
+   * `env` is what the sidecar sees, exactly like Antigravity's sidecar.json.
+   */
+  async function boot(env = {}) {
+    const root = await mkdtemp(join(tmpdir(), 'agy-aurora-flags-'));
+    const dataDir = join(root, 'data');
+    const media = join(root, 'media');
+    await mkdir(media, { recursive: true });
+    const live = await startWallpaperMediaServer({
+      port: 0,
+      token: 'flags-token',
+      log: () => {},
+      standalone: false,
+      env: { ...env, AGY_AURORA_DATA_DIR: dataDir },
+    });
+    return {
+      root,
+      dataDir,
+      media,
+      live,
+      base: `http://127.0.0.1:${live.port}`,
+      async writeMedia(name) {
+        const p = join(media, name);
+        await writeFile(p, PNG);
+        return p;
+      },
+      async dispose() {
+        await live.close();
+        await rm(root, { recursive: true, force: true });
+      },
+    };
+  }
+
+  /** Extract and parse the `#agy-wallpaper-boot` JSON from Studio HTML. */
+  async function bootConfig(base) {
+    const res = await fetch(`${base}/?token=flags-token`);
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    const match = /<script id="agy-wallpaper-boot" type="application\/json">([\s\S]*?)<\/script>/.exec(html);
+    assert.ok(match, 'the Studio boot config is present');
+    return JSON.parse(match[1]);
+  }
+
+  test('AGY_AURORA_PASSIVE_ROTATOR=1 arms no local timer but still reports 0', async () => {
+    const ctx = await boot({ AGY_AURORA_PASSIVE_ROTATOR: '1' });
+    try {
+      assert.equal(ctx.live.passiveRotator, true);
+      const a = await ctx.writeMedia('passive-a.png');
+      const b = await ctx.writeMedia('passive-b.png');
+      await ctx.live.store.linkLocalFiles([a, b], { activate: true });
+      await ctx.live.store.updateConfig({ enabled: true, autoRotateEnabled: true, autoRotateIntervalSec: 10 });
+      await ctx.live.rotator.sync();
+      assert.equal(ctx.live.rotator.getNextRotateAt(), 0, 'no local timer is armed');
+      assert.equal(ctx.live.rotator.getLastUserActionAt(), 0);
+      // The API must still answer, using the same 0 sentinel.
+      const state = await (await fetch(`${ctx.base}/api/wallpaper/state?token=flags-token`)).json();
+      assert.equal(state.nextRotateAt, 0);
+    } finally {
+      await ctx.dispose();
+    }
+  });
+
+  test('without the flag the Studio owns a real timer', async () => {
+    const ctx = await boot({});
+    try {
+      assert.equal(ctx.live.passiveRotator, false);
+      const a = await ctx.writeMedia('active-a.png');
+      const b = await ctx.writeMedia('active-b.png');
+      await ctx.live.store.linkLocalFiles([a, b], { activate: true });
+      await ctx.live.store.updateConfig({ enabled: true, autoRotateEnabled: true, autoRotateIntervalSec: 10 });
+      await ctx.live.rotator.sync();
+      assert.ok(ctx.live.rotator.getNextRotateAt() > Date.now(), 'a rotation is scheduled');
+    } finally {
+      await ctx.dispose();
+    }
+  });
+
+  test('AGY_AURORA_MUTE_STUDIO_PREVIEW=1 reaches the Studio boot config', async () => {
+    const ctx = await boot({ AGY_AURORA_MUTE_STUDIO_PREVIEW: '1' });
+    try {
+      assert.equal(ctx.live.studioMutePreview, true);
+      assert.equal((await bootConfig(ctx.base)).studioMutePreview, true);
+    } finally {
+      await ctx.dispose();
+    }
+  });
+
+  test('the Studio boot config is unmuted without the flag', async () => {
+    const ctx = await boot({});
+    try {
+      assert.equal(ctx.live.studioMutePreview, false);
+      assert.equal((await bootConfig(ctx.base)).studioMutePreview, false);
+    } finally {
+      await ctx.dispose();
+    }
+  });
+
+  test('both flags are off when the env is absent, and explicit opts win', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agy-aurora-flags-'));
+    try {
+      const bare = await startWallpaperMediaServer({
+        port: 0,
+        token: 'flags-token',
+        dataDir: join(root, 'data'),
+        log: () => {},
+        standalone: false,
+        env: {},
+      });
+      try {
+        assert.equal(bare.passiveRotator, false);
+        assert.equal(bare.studioMutePreview, false);
+      } finally {
+        await bare.close();
+      }
+      const forced = await startWallpaperMediaServer({
+        port: 0,
+        token: 'flags-token',
+        dataDir: join(root, 'data'),
+        log: () => {},
+        standalone: false,
+        env: {},
+        passiveRotator: true,
+        studioMutePreview: true,
+      });
+      try {
+        assert.equal(forced.passiveRotator, true);
+        assert.equal(forced.studioMutePreview, true);
+      } finally {
+        await forced.close();
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test('a second Studio server follows index writes made by another process', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agy-aurora-sync-'));
+    const dataDir = join(root, 'data');
+    const media = join(root, 'media');
+    await mkdir(media, { recursive: true });
+    const src = join(media, 'sync.png');
+    await writeFile(src, PNG);
+
+    const primary = await startWallpaperMediaServer({
+      port: 0, token: 'flags-token', dataDir, log: () => {}, standalone: false, env: {},
+    });
+    const follower = await startWallpaperMediaServer({
+      port: 0, token: 'flags-token', dataDir, log: () => {}, standalone: false, env: {},
+    });
+    const seen = [];
+    const stop = follower.store.watchExternal(state => seen.push(state), { debounceMs: 20 });
+    try {
+      assert.equal((await follower.store.getState()).items.length, 0);
+      const { imported } = await primary.store.linkLocalFiles([src], { activate: true });
+
+      const started = Date.now();
+      while (!seen.length && Date.now() - started < 5000) {
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      assert.ok(seen.length > 0, 'the follower observed the external write');
+      assert.ok(Date.now() - started < 5000);
+      assert.equal(seen.at(-1).items.length, 1);
+      assert.equal(seen.at(-1).activeId, imported[0].id);
+
+      // The follower's own REST surface now serves the external state too.
+      const state = await (await fetch(`http://127.0.0.1:${follower.port}/api/wallpaper/state?token=flags-token`)).json();
+      assert.equal(state.items.length, 1);
+    } finally {
+      stop();
+      await follower.close();
+      await primary.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test('close() stops the external watcher and releases the port', async () => {
+    const ctx = await boot({});
+    const port = ctx.live.port;
+    await ctx.live.close();
+    assert.equal(typeof ctx.live.close, 'function');
+    // Idempotent close, and no dangling handle keeps node alive.
+    await ctx.live.close();
+    const rebind = await startWallpaperMediaServer({
+      port, token: 'flags-token', dataDir: ctx.dataDir, log: () => {}, standalone: false, env: {},
+    });
+    await rebind.close();
+    await rm(ctx.root, { recursive: true, force: true });
+  });
+});

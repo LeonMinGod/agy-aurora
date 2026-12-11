@@ -237,6 +237,8 @@ Open that URL and you have the full Studio.
 | `SIDECAR_UI_PORT` / `PORT` | Port to bind (`0` = ephemeral) |
 | `SIDECAR_UI_TOKEN` | Access token (injected by Antigravity) |
 | `AGY_AURORA_DATA_DIR` | Override the data directory |
+| `AGY_AURORA_PASSIVE_ROTATOR` | `1` = never arm a local auto-rotate timer (a primary bridge elsewhere ticks instead) |
+| `AGY_AURORA_MUTE_STUDIO_PREVIEW` | `1` = mute the Studio's local preview so a shared media file never plays audio twice |
 | `AGY_LAB_GEMINI_DIR` | Override the Antigravity config root |
 | `FFMPEG_PATH` / `FFPROBE_PATH` | Point at a specific ffmpeg / ffprobe binary |
 

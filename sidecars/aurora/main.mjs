@@ -44,6 +44,17 @@ function parsePort(raw) {
 }
 
 /**
+ * Parse a permissive boolean env flag: `1`, `true`, `yes`, `on` (case-insensitive).
+ * Anything else — including an unset flag — reads as false.
+ */
+function envFlag(env, name) {
+  const raw = env?.[name];
+  if (typeof raw === 'boolean') return raw;
+  if (typeof raw !== 'string') return false;
+  return /^(?:1|true|yes|on)$/i.test(raw.trim());
+}
+
+/**
  * Start the AGY Aurora Studio server.
  *
  * @param {object} [opts]
@@ -56,6 +67,10 @@ function parsePort(raw) {
  * @param {object} [opts.store]       Pre-built store (mainly for tests).
  * @param {object} [opts.rotator]     Pre-built auto-rotator (mainly for tests).
  * @param {boolean} [opts.standalone] Force standalone mode (mint a token, print a URL).
+ * @param {boolean} [opts.passiveRotator] Do not arm a local auto-rotate timer; the
+ *   primary Antigravity bridge ticks instead. Mirrors `AGY_AURORA_PASSIVE_ROTATOR`.
+ * @param {boolean} [opts.studioMutePreview] Mute the Studio's local preview so a
+ *   media file never plays its audio twice. Mirrors `AGY_AURORA_MUTE_STUDIO_PREVIEW`.
  * @param {(line: string) => void} [opts.log] Sink for human-readable log lines.
  * @returns {Promise<{ port:number, host:string, url:string, token:string, dataDir:string,
  *                     server:import('node:http').Server, store:object, rotator:object,
@@ -72,6 +87,13 @@ export async function startWallpaperMediaServer(opts = {}) {
   const dataDir = opts.dataDir || env.AGY_AURORA_DATA_DIR || pluginDataDir({ env });
   const language = opts.language || env.AGY_AURORA_LANGUAGE || DEFAULT_LANGUAGE;
 
+  const passiveRotator = opts.passiveRotator !== undefined
+    ? opts.passiveRotator === true
+    : envFlag(env, 'AGY_AURORA_PASSIVE_ROTATOR');
+  const studioMutePreview = opts.studioMutePreview !== undefined
+    ? opts.studioMutePreview === true
+    : envFlag(env, 'AGY_AURORA_MUTE_STUDIO_PREVIEW');
+
   // In standalone mode (no injected token) we mint one and hand it over via the
   // printed URL, so the Studio is never reachable without a credential.
   const token = typeof opts.token === 'string' && opts.token.trim()
@@ -80,9 +102,14 @@ export async function startWallpaperMediaServer(opts = {}) {
   const standalone = opts.standalone ?? !envToken;
 
   const store = opts.store || createWallpaperStore(dataDir);
-  const rotator = opts.rotator || createWallpaperAutoRotator(store, {
-    onRotate: () => {},
-  });
+
+  /** Inert stand-in used when this process must not own an auto-rotate timer. */
+  const passiveRotatorStub = { sync: () => 0, onActivity: () => 0, getNextRotateAt: () => 0, getLastUserActionAt: () => 0, dispose: () => {} };
+  const rotator = opts.rotator || (passiveRotator
+    ? passiveRotatorStub
+    : createWallpaperAutoRotator(store, {
+        onRotate: () => {},
+      }));
 
   const handler = createWallpaperHttpHandler(store, {
     token,
@@ -90,7 +117,16 @@ export async function startWallpaperMediaServer(opts = {}) {
     getLanguage: () => language,
     getNextRotateAt: () => rotator.getNextRotateAt(),
     onChange: state => { rotator.sync(state); },
+    studioMutePreview,
   });
+
+  // A second process (or the primary bridge) may own this data dir: follow its
+  // `library.json` writes so the Studio never shows a stale library.
+  const stopWallpaperWatch = typeof store.watchExternal === 'function'
+    ? store.watchExternal(nextState => {
+        rotator.sync?.(nextState);
+      })
+    : () => {};
 
   /** Constant-time-ish master-token comparison kept out of the shared handler path. */
   function matchesMasterToken(provided) {
@@ -168,6 +204,7 @@ export async function startWallpaperMediaServer(opts = {}) {
   async function close() {
     if (closed) return;
     closed = true;
+    stopWallpaperWatch();
     await new Promise(resolve => {
       server.close(() => resolve());
       server.closeAllConnections?.();
@@ -184,7 +221,7 @@ export async function startWallpaperMediaServer(opts = {}) {
     log(`[agy-aurora] Studio listening on ${LOOPBACK}:${boundPort}`);
   }
 
-  return { port: boundPort, host: LOOPBACK, url, token, dataDir, server, store, rotator, handler, close };
+  return { port: boundPort, host: LOOPBACK, url, token, dataDir, server, store, rotator, handler, passiveRotator, studioMutePreview, close };
 }
 
 const isDirectRun = (() => {
