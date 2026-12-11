@@ -960,6 +960,28 @@ describe('cinema HUD and in-place fullscreen', () => {
     instance.dispose();
   });
 
+  test('getWebPageInfo follows in-page navigation and carries the page title (for bookmarks)', async () => {
+    const { d, instance } = engineWithVideo();
+    const realCreate = d.doc.createElement;
+    d.doc.createElement = tag => {
+      const el = realCreate(tag);
+      if (String(tag).toLowerCase() === 'webview') {
+        el.loadURL = () => {};
+        el.setAudioMuted = () => {};
+        el.executeJavaScript = () => Promise.resolve(true);
+        el.getTitle = () => '足坛电子厂！卡灵顿大撤退';
+      }
+      return el;
+    };
+    assert.equal(instance.getWebPageInfo(), null, 'no web page, no info');
+    await instance.applyState({ enabled: true, backdropMode: 'web', webUrl: 'https://www.bilibili.com/', webUseSmartEmbed: false, items: [], activeId: '' });
+    const guest = d.doc.getElementById('agy-wp-web-frame');
+    guest.dispatchEvent({ type: 'dom-ready' });
+    guest.dispatchEvent({ type: 'did-navigate-in-page', url: 'https://www.bilibili.com/video/BV1s6C6zJEmw' });
+    assert.deepEqual(instance.getWebPageInfo(), { url: 'https://www.bilibili.com/video/BV1s6C6zJEmw', title: '足坛电子厂！卡灵顿大撤退' });
+    instance.dispose();
+  });
+
   test('Ctrl+Alt HUD controls a <webview> guest video (progress, play/pause, seek, rate, reload in-place) and offers panel shortcut', async () => {
     const d = createDom();
     const actions = [];

@@ -485,6 +485,15 @@ describe('web backdrop mode', () => {
     await assert.rejects(() => store.web({ action: 'explode' }), /./);
   });
 
+  test('a single history entry can be removed without touching the rest', async () => {
+    await store.web({ action: 'clearHistory' });
+    await store.web({ action: 'navigate', url: 'https://example.com/keep' });
+    await store.web({ action: 'navigate', url: 'https://example.com/drop' });
+    const state = await store.web({ action: 'deleteHistory', url: 'https://example.com/drop' });
+    assert.deepEqual(state.webHistory.map(h => h.url), ['https://example.com/keep']);
+    await assert.rejects(() => store.web({ action: 'deleteHistory', url: 'https://example.com/never-visited' }), /浏览记录/);
+  });
+
   test('setMode and clearHistory drive the backdrop explicitly', async () => {
     await store.web({ action: 'navigate', url: 'https://example.com/a' });
     let state = await store.web({ action: 'clearHistory' });

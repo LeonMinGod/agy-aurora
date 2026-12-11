@@ -284,6 +284,50 @@ describe('noBackdropEngine + externalEngine', () => {
     assert.deepEqual(body, { patch: { autoRotateEnabled: true, autoRotateScope: 'playlist' } });
   });
 
+  test('☆ bookmarks the page on screen with its title, and ★ removes it again', async () => {
+    const onScreen = { url: 'https://www.bilibili.com/video/BV1s6C6zJEmw', title: '足坛电子厂！卡灵顿大撤退' };
+    const external = { ...stubView(), getWebPageInfo: () => onScreen };
+    const webPosts = calls => calls.filter(c => c.url.endsWith('/web')).map(c => JSON.parse(String(c.init.body)));
+
+    const fresh = { ...STATE, backdropMode: 'web', webUrl: 'https://www.bilibili.com/', webBookmarks: [] };
+    const first = await mountStudio({ noBackdropEngine: true, externalEngine: external }, { state: fresh });
+    assert.equal(first.byKey('web-bookmark').textContent, '☆');
+    first.byKey('web-bookmark').dispatchEvent({ type: 'click' });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(webPosts(first.calls).at(-1), { action: 'saveBookmark', url: onScreen.url, title: onScreen.title }, 'the in-page URL, not the typed one');
+
+    const saved = { ...fresh, webBookmarks: [{ id: 'wb_abcdef12', url: onScreen.url, title: onScreen.title, favorite: false }] };
+    const second = await mountStudio({ noBackdropEngine: true, externalEngine: external }, { state: saved });
+    assert.equal(second.byKey('web-bookmark').textContent, '★');
+    assert.equal(second.byKey('web-bookmark').getAttribute('aria-pressed'), 'true');
+    assert.ok(second.byKey('web-book-wb_abcdef12'), 'the bookmark sits in the bookmarks bar');
+    second.byKey('web-bookmark').dispatchEvent({ type: 'click' });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(webPosts(second.calls).at(-1), { action: 'deleteBookmark', bookmarkId: 'wb_abcdef12' });
+  });
+
+  test('🕘 history opens a list where each visit can be removed on its own', async () => {
+    const state = {
+      ...STATE, backdropMode: 'web', webUrl: 'https://youtube.com/', webBookmarks: [],
+      webHistory: [
+        { url: 'https://www.bilibili.com/video/BV1', title: 'www.bilibili.com', visitedAt: Date.now() - 5 * 60000 },
+        { url: 'https://missav.ai/', title: 'missav.ai', visitedAt: Date.now() - 3 * 3600000 }
+      ]
+    };
+    const { byKey, calls, nodes } = await mountStudio({ noBackdropEngine: true, externalEngine: stubView() }, { state });
+    assert.equal(byKey('web-history-panel'), null, 'history stays folded until asked for');
+    assert.equal(byKey('web-history-0'), null, 'visits no longer masquerade as bookmark chips');
+    byKey('web-history-toggle').dispatchEvent({ type: 'click' });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.ok(byKey('web-history-panel'));
+    assert.deepEqual(nodes().filter(n => n.className === 'wp-web-history-time').map(n => n.textContent), ['5 分钟前', '3 小时前']);
+    byKey('web-history-del-1').dispatchEvent({ type: 'click' });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const body = JSON.parse(String(calls.filter(c => c.url.endsWith('/web')).at(-1).init.body));
+    assert.deepEqual(body, { action: 'deleteHistory', url: 'https://missav.ai/' });
+    assert.ok(byKey('web-clear-history'), 'clear-all is still there');
+  });
+
   test('🎞 只看视频 toggles video focus on the host engine', async () => {
     const external = { ...stubView(), focus: false, canWebVideoFocus: () => true, async setWebVideoFocus(v) { this.focus = v; this.calls.push(['setWebVideoFocus', v]); return true; }, isWebVideoFocus() { return this.focus; } };
     const state = { ...STATE, backdropMode: 'web', webUrl: 'https://example.com/clip' };
