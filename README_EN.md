@@ -41,14 +41,14 @@ Local files are **never copied or transcoded**: the plugin stores the path and s
 
 - Images: GIF / WebP / AVIF / PNG / JPG; video: MP4 / WebM / MKV / MOV.
 - **Link local files (zero-copy)**: no size limit; only the first 4 KiB is read to verify the format, the rest is streamed on demand.
-- **Upload import**: copies into the plugin folder, capped at 256 MiB per file and 1 GiB total.
+- **Upload import** (including files dragged into Studio): copies into the plugin folder, capped at 256 MiB per file and 1 GiB total.
 - Moved source files are flagged as "missing"; deleting an entry in the plugin **never deletes your original file**.
 
 ### 🖼️ 7 layouts
 
 | Layout | Description |
 | --- | --- |
-| `auto` | Picks single / 2-panel / 3-panel from the window and media aspect ratios |
+| `auto` | Landscape media fills the window; portrait media splits into 2 panels (window ≥ 760px) or 3 panels (≥ 1100px) on wide windows |
 | `diptych-sync` | Same media, two panels side by side in sync |
 | `triptych-sync` | Same media, three portrait panels in sync |
 | `cover` | Scale to fill, crop overflow |
@@ -56,7 +56,7 @@ Local files are **never copied or transcoded**: the plugin stores the path and s
 | `blur-wings` | Full media in the center, blurred copy filling the sides |
 | `tile-x` | Repeat horizontally |
 
-Multi-panel layouts decode a single `<video>` and split it with Canvas, so 4K60 stays smooth. To save more power, switch **Settings → Multi-Panel Performance** to **Single Live (Power Saver)**.
+Multi-panel layouts decode a single `<video>` and split it with a 60fps Canvas compositor. The canvas is capped at roughly 1080p worth of pixels by default, and about 2560 in **Smooth** mode. To save more power, set **Settings → Multi-panel mode** to **Single live (Saver)**: one panel plays and the others show a poster. Below 760px window width, multi-panel layouts fall back to `cover`.
 
 ### 🎮 Steam Wallpaper Engine sync
 
@@ -66,17 +66,21 @@ Multi-panel layouts decode a single `<video>` and split it with Canvas, so 4K60 
 
 ### 📚 Playlists & auto-rotate
 
-- Drag-to-reorder play queue; save as named playlists, write back in one click, star to pin.
-- Rotate every 10 s – 24 h, in order or shuffled, across the whole library / current playlist / pinned items.
-- Rotation pauses in web mode; playback pauses when the page is hidden, the window loses focus, or the OS asks for reduced motion (each can be turned off).
+- Click `+` on a wallpaper card to queue it, and reorder with ←/→. Save with **💾 Save current** or **Save as new**; saved lists can be renamed and starred.
+- Click **▶ Rotate this list** to rotate on a timer: every 30 s – 1 h, in order or shuffled, with at least 2 items in the list. Rotation pauses in web mode.
+- Star (pin) wallpaper cards and filter the library by pinned items.
+- **Pause unfocused** and **Pause hidden** are off by default; **Reduced motion** is on. All three are in Settings.
 
 ### 🌐 Built-in browser / web backdrop
 
-- Any web page can be a backdrop. Electron hosts get a real `<webview>` (isolated cookie partition); otherwise a `sandbox`ed iframe is used.
-- Plain Bilibili / YouTube / Twitch links are rewritten to their official players (can be disabled); direct `.mp4` / `.webm` / `.gif` links use the native player.
-- `🎞 Video only` crops to the main video; `⛶ Set as Wallpaper` fills the whole window in one click.
-- Bookmarks + last 30 history entries.
-- `Alt+W` makes the page interactive in place (click, scroll, sign in); `Esc` always takes you back to coding.
+- Inside the AGY Lab window, pages open in a real `<webview>` (isolated cookie partition `persist:agy-aurora`), so **X-Frame-Options / CSP framing rules don't apply** and ordinary video sites just work.
+- Sites' own "pause on blur / background tab" scripts are intercepted, so video keeps playing while you code.
+- **🎞 Video only** finds the main video (skipping sidebar and floating ads) and fills the frame with it. `<webview>` only.
+- **⛶ Set as Wallpaper** turns the page you're watching into the full-window backdrop without reloading or interrupting playback. Clicking a chat in the left sidebar does the same.
+- **⛶ Fullscreen** or `Alt+W` makes the backdrop page clickable, scrollable, and sign-in-able; the top **返回写代码 (Esc)** bar takes you back.
+- **Smart embed** (on by default) rewrites Bilibili / YouTube / Twitch video links to their official player pages; direct `.mp4` / `.webm` / `.mov` and image links play natively.
+- Bookmarks can be starred; history keeps the last 30 pages, with per-entry delete and clear-all.
+- When Studio is opened in a regular browser tab (e.g. `npm start`) there's no `<webview>`, so it falls back to a `sandbox`ed iframe.
 
 ### 🎥 `Ctrl+Alt` cinema player
 
@@ -88,7 +92,7 @@ Hold `Ctrl+Alt` to show the floating player, release to hide it. It's draggable 
 
 ### ⌨️ Hotkeys
 
-All can be re-recorded under **Settings**; leave one empty to unbind. Conflicting bindings are rejected.
+All can be re-recorded under **Settings** (must include Ctrl / Shift / Alt); leave one empty to unbind. Conflicts are flagged in red and not saved.
 
 | Action | Default |
 | --- | --- |
@@ -105,10 +109,11 @@ All can be re-recorded under **Settings**; leave one empty to unbind. Conflictin
 
 ### 🪟 Sidebar panel
 
-- After install, an `AGY 极光炫影` entry appears under **Plugins** in the left sidebar. It opens a full-height frosted panel with three tabs: **Library / Browser / Settings**. Click another sidebar item, `✕`, or press `Esc` to close it.
+- After install, an `AGY 极光炫影` entry appears under **Plugins** in the left sidebar. It opens a full-height frosted panel with three tabs: **Library / Browser / Settings**. Click anywhere outside it (e.g. a chat in the sidebar), `✕ Close`, or press `Esc` to close it.
 - The panel is mounted as native DOM in the host window (no iframe) and shares one engine with the full-window backdrop, so changes apply instantly and you never get a second audio stream.
 - The right half of Settings is see-through to the real backdrop, so dim, blur, and alignment changes are live.
-- UI available in 13 languages: Simplified / Traditional Chinese, English, Japanese, Korean, German, French, Spanish, Russian, Vietnamese, Portuguese, Turkish, Thai.
+- The Aux Pane in the right-hand plugin bar shows status and a quick remote (on/off, pause, mute, previous/next, web mode, dim and blur).
+- UI is available in Chinese and English; switch from the Studio top bar.
 
 ---
 
@@ -122,7 +127,7 @@ cd agy-aurora
 npm run install:local        # add -- --force if already installed
 ```
 
-On Windows you can also run `.\install.ps1` (add `-Force` to reinstall); on macOS / Linux, `./install.sh`. Restart Antigravity and `AGY 极光炫影` shows up in the sidebar.
+On Windows you can also run `.\install.ps1` (add `-Force` to reinstall); on macOS / Linux, `./install.sh` (add `--force` to reinstall). Restart Antigravity and `AGY 极光炫影` shows up in the sidebar.
 
 The installer detects the host automatically (`AGY_LAB_GEMINI_DIR` forces one) and only copies plugin files into `<config dir>/config/plugins/agy-aurora/` (`<config dir>/plugins/agy-aurora/` on macOS / Linux). No other plugin is touched. To install by hand, copy the whole repo there.
 
@@ -134,7 +139,7 @@ The installer detects the host automatically (`AGY_LAB_GEMINI_DIR` forces one) a
 
 ### Standalone
 
-No plugin install needed: run `npm start` and open the `http://127.0.0.1:<port>/?token=…` URL it prints. Standalone mode is Studio only. It never connects to a host debug port, so there's no full-window backdrop.
+No plugin install needed: run `npm start` and open the `http://127.0.0.1:<port>/?token=…` URL it prints. By default, standalone mode is Studio only: it doesn't connect to a host debug port, so there's no full-window backdrop. Web mode uses an iframe here, so some sites will refuse to be embedded.
 
 ### Uninstall
 
@@ -162,7 +167,7 @@ npm run uninstall:local -- --purge-data  # also remove the plugin's own data
 | `AGY_AURORA_PLUGINS_DIR` | Override the plugins folder |
 | `FFMPEG_PATH` / `FFPROBE_PATH` | Explicit ffmpeg / ffprobe |
 
-Reinstalling with `--force` keeps your custom `env` in `sidecar.json` but strips the legacy `AGY_AURORA_DATA_DIR` / `AGY_AURORA_PASSIVE_ROTATOR` / `AGY_AURORA_MUTE_STUDIO_PREVIEW` switches; pass `--keep-env` to keep them as-is.
+Reinstalling with `--force` keeps your custom `env` in `sidecar.json` but strips the legacy `AGY_AURORA_DATA_DIR` / `AGY_AURORA_PASSIVE_ROTATOR` / `AGY_AURORA_MUTE_STUDIO_PREVIEW` switches; pass `--keep-env` to keep them.
 
 </details>
 
@@ -173,7 +178,7 @@ Reinstalling with `--force` keeps your custom `env` in `sidecar.json` but strips
 - **Listens on `127.0.0.1` only**, never on LAN / internet. No telemetry, analytics, crash reports, or update checks.
 - The only outbound requests are the sites you open yourself in web mode.
 - Media streams use per-item scoped HMAC tickets, so a different ID gets a 401. Scripts injected into the host window only get a short-lived ticket, never the master token.
-- Writes require same-origin and `Sec-Fetch-Site`; non-loopback `Host` headers and path traversal are rejected. The host's `file://` / `vscode-file://` renderer is allowed through CORS but still needs a valid token.
+- Writes require same-origin and `Sec-Fetch-Site`; non-loopback `Host` headers and path traversal are rejected. Host-window origins (`file://`, `vscode-file://`, `null`, loopback `http(s)`) are allowed through CORS but still need a valid token; any other web origin gets a 403.
 - Reads only the media you explicitly pick, Steam folder listings, and the host's `DevToolsActivePort`; writes only to `plugin_data/agy-aurora/`. Browser data, chat history, and credentials are never read.
 - Never modifies `app.asar`, writes to the Antigravity install folder, changes Electron launch flags, restarts the host, or touches other plugins.
 - **Zero runtime dependencies**: Node built-ins only, and `dependencies` is empty. The CDP client uses the built-in `WebSocket` on Node 22+ and a minimal bundled RFC 6455 implementation on Node 20.
@@ -225,7 +230,7 @@ agy-aurora/
 │   ├── wallpaper-http.mjs    # routes, Range streaming, tickets
 │   ├── wallpaper-engine.js   # backdrop renderer
 │   ├── wallpaper-ui.js       # Studio UI
-│   └── locales/              # translations
+│   └── locales/              # translation pack (not referenced yet)
 ├── scripts/                  # install / uninstall
 ├── tests/
 ├── docs/previews/
@@ -279,16 +284,16 @@ Runs on `node --test` with no test framework. All tests use temp folders, and CD
 ## FAQ
 
 **Q: Import fails with a size limit error?**
-Only upload import has the 256 MiB cap. Use `+ Link local` (zero-copy) instead and there's no limit.
+Files dragged into Studio go through upload import, which copies them into the plugin folder with a 256 MiB per-file cap. For big files use `+ Link local` (zero-copy), which has no limit.
 
 **Q: Do I need ffmpeg?**
-No. If it's on `PATH` it's used to fill in resolution / duration and grab a first-frame thumbnail; otherwise it's skipped and playback is unaffected.
+No. If it's on `PATH` (or set via `FFMPEG_PATH` / `FFPROBE_PATH`) it's used to fill in resolution / duration and grab a thumbnail frame; otherwise it's skipped and playback is unaffected.
 
-**Q: Some web pages won't load?**
-Many sites forbid embedding via `X-Frame-Options` / CSP. That's the site's choice. Bilibili / YouTube / Twitch are rewritten to their official embeds automatically.
+**Q: Some pages won't open in the built-in browser?**
+Inside the AGY Lab window, pages run in a `<webview>`, so X-Frame-Options / CSP framing rules don't apply. Only when Studio is opened in a regular browser tab does it fall back to an iframe, where some sites refuse to be embedded. Use **↗ Open external** there. Also, Bilibili / YouTube / Twitch links are rewritten to official player pages by default; turn off **Smart embed** to load the original page.
 
 **Q: Will it slow Antigravity down?**
-It's a single loopback Node HTTP server, and rendering uses native `<video>` / `<img>`. It throttles down when the page is hidden, unfocused, or reduced motion is on, and `Alt+9` turns it off entirely.
+It's a single loopback Node HTTP server, and multi-panel layouts decode only one video stream. If it's still too heavy, switch to **Single live (Saver)**, turn on **Pause unfocused** / **Pause hidden** in Settings, or press `Alt+9` to turn it off entirely.
 
 ---
 
