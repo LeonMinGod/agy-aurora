@@ -1,6 +1,6 @@
 {
   "name": "agy-aurora",
-  "version": "1.2.12",
+  "version": "1.2.13",
   "private": true,
   "type": "module",
   "description": "AGY Aurora — standalone live GIF, video & web backdrop engine with a full-window host bridge for AGY Lab and Antigravity. Zero-dependency, MIT-licensed.",

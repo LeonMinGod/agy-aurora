@@ -253,6 +253,39 @@ describe('nested-iframe video focus & workspace backdrop region', () => {
     eng.dispose();
   });
 
+  test('repeating identical backdrop bounds never rewrites the variables (no style thrash)', async () => {
+    const { engineFactory, dom } = extractVideoFocusSource();
+    const eng = engineFactory.createWallpaperEngine({ window: dom.win, document: dom.doc });
+    eng.applyState({ enabled: true, backdropMode: 'web', webUrl: 'https://example.com', backdropRegion: 'workspace' });
+
+    const htmlEl = dom.doc.documentElement;
+    const writes = [];
+    const realSet = htmlEl.style.setProperty.bind(htmlEl.style);
+    htmlEl.style.setProperty = (name, value) => {
+      if (name === '--agy-wp-region-left' || name === '--agy-wp-region-top') writes.push([name, value]);
+      return realSet(name, value);
+    };
+
+    eng.setBackdropBounds({ left: 260, top: 38 });
+    assert.equal(writes.length, 2, 'the first push writes both variables');
+
+    // The wallpaper re-renders on every state push; repeating the same numbers
+    // must be a no-op or a video wallpaper visibly stutters from style invalidation.
+    for (let i = 0; i < 20; i += 1) eng.setBackdropBounds({ left: 260, top: 38 });
+    assert.equal(writes.length, 2, 'identical bounds are never rewritten');
+
+    eng.setBackdropBounds({ left: 300, top: 38 });
+    assert.equal(writes.length, 4, 'a real change still applies (left + top rewritten once)');
+
+    // Idempotent clear: repeated null pushes must not keep removing properties.
+    eng.setBackdropBounds(null);
+    eng.setBackdropBounds(null);
+    assert.equal(htmlEl.style.getPropertyValue('--agy-wp-region-left'), '');
+    assert.equal(htmlEl.style.getPropertyValue('--agy-wp-region-top'), '');
+
+    eng.dispose();
+  });
+
   test('engine and store handle backdropRegion workspace/window bounds and cleanup', async () => {
     const { engineFactory, dom } = extractVideoFocusSource();
     const eng = engineFactory.createWallpaperEngine({ window: dom.win, document: dom.doc });
