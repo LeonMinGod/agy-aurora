@@ -216,6 +216,23 @@ describe('selection and stepping', () => {
 
     await assert.rejects(() => store.select('wp_0000000000000000'), /./);
   });
+
+  test('layoutMode accepts diptych-sync and migrates retired triptych-multi to auto', async () => {
+    const dual = await store.updateConfig({ layoutMode: 'diptych-sync' });
+    assert.equal(dual.layoutMode, 'diptych-sync');
+
+    const migratedPatch = await store.updateConfig({ layoutMode: 'triptych-multi' });
+    assert.equal(migratedPatch.layoutMode, 'auto');
+
+    // Simulate an older library.json on disk still containing "triptych-multi".
+    const indexPath = join(tmpRoot, 'data', 'wallpapers', 'library.json');
+    const raw = JSON.parse(await readFile(indexPath, 'utf8'));
+    raw.layoutMode = 'triptych-multi';
+    await writeFile(indexPath, JSON.stringify(raw, null, 2));
+
+    const reloaded = await makeStore();
+    assert.equal((await reloaded.getState()).layoutMode, 'auto');
+  });
 });
 
 // --- playlists ------------------------------------------------------------

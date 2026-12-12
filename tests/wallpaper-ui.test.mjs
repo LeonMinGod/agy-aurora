@@ -404,9 +404,18 @@ describe('noBackdropEngine + externalEngine', () => {
     assert.equal(/\bprompt\s*\?*\.?\s*\(/.test(source), false);
   });
 
-  test('layout is one dropdown and hotkeys live on their own settings tab', async () => {
-    const { byKey, nodes } = await mountStudio({ noBackdropEngine: true, externalEngine: stubView() });
-    assert.equal(byKey('layout-mode')?.tagName, 'SELECT', 'layout modes are a single <select>, not a row of buttons');
+  test('layout is one dropdown with dual/3-panel sync (no mixed triptych) and hotkeys live on settings tab', async () => {
+    const { byKey, nodes } = await mountStudio({ noBackdropEngine: true, externalEngine: stubView() }, { state: { ...STATE, layoutMode: 'triptych-multi' } });
+    const sel = byKey('layout-mode');
+    assert.equal(sel?.tagName, 'SELECT', 'layout modes are a single <select>, not a row of buttons');
+    const values = sel.children.map(op => op.value);
+    assert.ok(values.includes('diptych-sync'), 'layout dropdown includes dual sync');
+    assert.ok(values.includes('triptych-sync'), 'layout dropdown includes 3-panel sync');
+    assert.ok(!values.includes('triptych-multi'), 'retired mixed triptych is gone');
+    assert.equal(sel.value, 'auto', 'legacy triptych-multi state normalizes to auto');
+    assert.equal(byKey('slot-card-0'), null, 'no manual 3-slot mixer strip');
+    assert.equal(byKey('slot-random'), null, 'no random-3 mixer button');
+    assert.equal(byKey(`assign-0-${ITEM(1).id}`), null, 'no per-card slot assignment buttons');
     assert.equal(byKey('hotkey-togglePause'), null, 'no hotkey rows on the library view');
     byKey('nav-settings').dispatchEvent({ type: 'click' });
     await new Promise(resolve => setTimeout(resolve, 10));

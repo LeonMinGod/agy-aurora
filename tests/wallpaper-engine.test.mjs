@@ -325,69 +325,85 @@ describe('engine layout helpers', () => {
   test('resolveEffectiveLayout supports all 7 layout modes', () => {
     const { resolveEffectiveLayout } = engine.api;
 
-    for (const mode of ['cover', 'contain', 'blur-wings', 'tile-x', 'triptych-sync', 'triptych-multi']) {
+    for (const mode of ['cover', 'contain', 'blur-wings', 'tile-x', 'diptych-sync', 'triptych-sync']) {
       assert.equal(resolveEffectiveLayout({ layoutMode: mode }, 1600, 900, landscapeItem), mode, mode);
     }
     // Plus 'auto' as the 7th selectable mode in the Studio UI.
-    assert.ok(['cover', 'blur-wings', 'triptych-sync'].includes(
+    assert.ok(['cover', 'diptych-sync', 'triptych-sync'].includes(
       resolveEffectiveLayout({ layoutMode: 'auto' }, 1600, 900, portraitItem)
     ));
+    // Retired triptych-multi gracefully falls back to smart auto.
+    assert.equal(resolveEffectiveLayout({ layoutMode: 'triptych-multi' }, 1600, 900, portraitItem), 'triptych-sync');
   });
 
-  test('auto layout picks 3-panel for portrait media on a wide window', () => {
+  test('auto layout smartly picks cover, dual sync, or 3-panel sync from aspect ratio', () => {
     const { resolveEffectiveLayout } = engine.api;
+    const portrait3x4 = { ...portraitItem, mediaType: 'image', width: 4249, height: 5709 };
+    const portrait4x5 = { ...portraitItem, mediaType: 'image', width: 1080, height: 1350 };
+
+    // Tall 9:16 portrait on wide 16:9 / 16:10 -> 3-panel sync.
     assert.equal(resolveEffectiveLayout({ layoutMode: 'auto' }, 1600, 900, portraitItem), 'triptych-sync');
-    // 900x900 is square (aspect 1.0), so auto keeps the safe full-bleed layout.
+    assert.equal(resolveEffectiveLayout({ layoutMode: 'auto' }, 1440, 900, portraitItem), 'triptych-sync');
+    // 3:4 & 4:5 portrait photos on standard 16:9 / 16:10 -> dual sync (not over-cropped into 3 strips).
+    assert.equal(resolveEffectiveLayout({ layoutMode: 'auto' }, 1920, 1080, portrait3x4), 'diptych-sync');
+    assert.equal(resolveEffectiveLayout({ layoutMode: 'auto' }, 1440, 900, portrait3x4), 'diptych-sync');
+    assert.equal(resolveEffectiveLayout({ layoutMode: 'auto' }, 1920, 1080, portrait4x5), 'diptych-sync');
+    // 3:4 portrait on ultrawide 21:9 -> 3-panel sync.
+    assert.equal(resolveEffectiveLayout({ layoutMode: 'auto' }, 2560, 1080, portrait3x4), 'triptych-sync');
+    // Tall 9:16 on medium wide window (<1100px or 4:3) -> dual sync.
+    assert.equal(resolveEffectiveLayout({ layoutMode: 'auto' }, 900, 700, portraitItem), 'diptych-sync');
+    assert.equal(resolveEffectiveLayout({ layoutMode: 'auto' }, 1280, 960, portraitItem), 'diptych-sync');
+    // Square, narrow, portrait viewport, or landscape media -> safe full-bleed cover.
     assert.equal(resolveEffectiveLayout({ layoutMode: 'auto' }, 900, 900, portraitItem), 'cover');
-    assert.equal(resolveEffectiveLayout({ layoutMode: 'auto' }, 900, 700, portraitItem), 'blur-wings');
     assert.equal(resolveEffectiveLayout({ layoutMode: 'auto' }, 600, 900, portraitItem), 'cover');
     assert.equal(resolveEffectiveLayout({ layoutMode: 'auto' }, 1600, 900, landscapeItem), 'cover');
     assert.equal(resolveEffectiveLayout({ layoutMode: 'auto' }, 1600, 2000, portraitItem), 'cover');
   });
 
-  test('triptych modes degrade to cover on narrow viewports', () => {
+  test('multi-panel sync modes degrade to cover on narrow viewports', () => {
     const { resolveEffectiveLayout } = engine.api;
-    assert.equal(resolveEffectiveLayout({ layoutMode: 'triptych-sync' }, 600, 900, portraitItem), 'cover');
-    assert.equal(resolveEffectiveLayout({ layoutMode: 'triptych-multi' }, 700, 900, portraitItem), 'cover');
+    assert.equal(resolveEffectiveLayout({ layoutMode: 'diptych-sync' }, 600, 900, portraitItem), 'cover');
+    assert.equal(resolveEffectiveLayout({ layoutMode: 'triptych-sync' }, 700, 900, portraitItem), 'cover');
   });
 
-  test('computeTriptychPlan uses one decoder with poster side panels in sync mode', () => {
+  test('computeTriptychPlan uses one single-decoder compositor for both dual and 3-panel sync', () => {
     const { computeTriptychPlan } = engine.api;
     const active = { ...portraitItem, width: 2160, height: 3840 };
-    const plan = computeTriptychPlan({ layoutMode: 'triptych-sync', triptychEconomy: 'auto' }, active, 'triptych-sync');
 
-    assert.equal(plan.panels.length, 3);
-    assert.equal(plan.compositor, true, 'sync mode composites a single video across 3 panels');
-    assert.ok(plan.canvasBudget, 'a canvas budget is computed for the compositor');
-    assert.equal(plan.canvasBudget.tier, 'auto-4k', '4K sources drop to the 4K budget tier');
+    const plan3 = computeTriptychPlan({ layoutMode: 'triptych-sync', triptychEconomy: 'auto' }, active, 'triptych-sync');
+    assert.equal(plan3.panelCount, 3);
+    assert.equal(plan3.panels.length, 3);
+    assert.equal(plan3.compositor, true, '3-panel sync composites a single video across 3 panels');
+    assert.ok(plan3.canvasBudget, 'a canvas budget is computed for the compositor');
+    assert.equal(plan3.canvasBudget.tier, 'auto-4k', '4K sources drop to the 4K budget tier');
+
+    const plan2 = computeTriptychPlan({ layoutMode: 'diptych-sync', triptychEconomy: 'auto' }, active, 'diptych-sync');
+    assert.equal(plan2.panelCount, 2);
+    assert.equal(plan2.panels.length, 2);
+    assert.equal(plan2.compositor, true, 'dual sync composites a single video across 2 panels');
+    assert.equal(plan2.canvasBudget.tier, 'auto-4k');
   });
 
-  test('computeTriptychPlan honours three distinct items in mixed mode', () => {
-    const { computeTriptychPlan } = engine.api;
-    const a = { ...portraitItem, id: 'wp_1111111111111111' };
-    const b = { ...portraitItem, id: 'wp_2222222222222222' };
-    const c = { ...portraitItem, id: 'wp_3333333333333333' };
-    const state = { layoutMode: 'triptych-multi', activeId: a.id, triptychSlots: [a.id, b.id, c.id], items: [a, b, c] };
-    const plan = computeTriptychPlan(state, a, 'triptych-multi');
-
-    assert.deepEqual(plan.panels.map(p => p.item.id), [a.id, b.id, c.id]);
-    assert.equal(plan.compositor, false, 'mixed mode plays three independent elements');
-  });
-
-  test('economy mode posterizes only the outer panels', () => {
+  test('economy mode keeps a single live video decoder in dual and 3-panel sync', () => {
     const { computeTriptychPlan, shouldUseEconomyMode } = engine.api;
     const state = {
-      layoutMode: 'triptych-multi',
+      layoutMode: 'triptych-sync',
       triptychEconomy: 'economy',
       activeId: portraitItem.id,
-      triptychSlots: [portraitItem.id, portraitItem.id, portraitItem.id],
       items: [portraitItem],
     };
-    assert.equal(shouldUseEconomyMode(state, [], 'triptych-multi'), true);
-    const plan = computeTriptychPlan(state, portraitItem, 'triptych-multi');
-    assert.equal(plan.panels[0].posterOnly, true);
-    assert.equal(plan.panels[1].posterOnly, false, 'the centre panel keeps its decoder');
-    assert.equal(plan.panels[2].posterOnly, true);
+    assert.equal(shouldUseEconomyMode(state, [], 'triptych-sync'), true);
+    const plan3 = computeTriptychPlan(state, portraitItem, 'triptych-sync');
+    assert.equal(plan3.compositor, false);
+    assert.equal(plan3.panels[0].posterOnly, true);
+    assert.equal(plan3.panels[1].posterOnly, false, 'the centre panel keeps its decoder in 3-panel mode');
+    assert.equal(plan3.panels[2].posterOnly, true);
+
+    const plan2 = computeTriptychPlan({ ...state, layoutMode: 'diptych-sync' }, portraitItem, 'diptych-sync');
+    assert.equal(plan2.compositor, false);
+    assert.equal(plan2.panels.length, 2);
+    assert.equal(plan2.panels[0].posterOnly, false, 'the left panel keeps its decoder in dual economy mode');
+    assert.equal(plan2.panels[1].posterOnly, true, 'the right panel uses a static poster');
   });
 
   test('resolveCanvasBudget scales 4K down and respects the smooth tier', () => {
@@ -558,6 +574,73 @@ describe('createWallpaperEngine', () => {
     instance.dispose();
     assert.equal(d.documentElement.dataset.agyWallpaperEngine, undefined, 'dispose clears the document flag');
     assert.equal(d.body.children.filter(c => c.id === 'agy-wallpaper-engine-root').length, 0);
+  });
+
+  test('diptych-sync renders 2 image panels and composites a single video across 2 equal halves', async () => {
+    const portraitPhoto = {
+      ...portraitItem,
+      id: 'wp_cccccccccccccccc',
+      mediaType: 'image',
+      mimeType: 'image/jpeg',
+      width: 4249,
+      height: 5709,
+    };
+    const { d, instance } = freshEngine();
+    await instance.applyState({
+      enabled: true,
+      items: [portraitPhoto],
+      activeId: portraitPhoto.id,
+      layoutMode: 'auto',
+    });
+
+    const root = d.body.children.find(c => c.id === 'agy-wallpaper-engine-root');
+    const scene = root.children[0];
+    assert.equal(scene.className, 'wp-scene wp-triptych');
+    assert.equal(scene.children.length, 2, '3:4 portrait image auto-mounts 2 side-by-side panels on 16:9');
+    assert.equal(scene.children[0].children[0].tagName, 'IMG');
+    assert.equal(scene.children[1].children[0].tagName, 'IMG');
+    instance.dispose();
+
+    // Video dual-sync uses 1 decoder + 1 canvas slicing onto 2 exact halves.
+    const d2 = createDom();
+    const drawCalls = [];
+    const origCreate = d2.doc.createElement.bind(d2.doc);
+    d2.doc.createElement = tag => {
+      const node = origCreate(tag);
+      if (String(tag).toLowerCase() === 'canvas') {
+        node.getContext = () => ({
+          drawImage(...args) { drawCalls.push(args); },
+        });
+      }
+      return node;
+    };
+    const inst2 = engine.api.createWallpaperEngine({
+      document: d2.doc,
+      window: d2.win,
+      resolveMediaUrl: item => item.mediaUrl,
+      resolvePosterUrl: item => item.posterUrl,
+    });
+    await inst2.applyState({
+      enabled: true,
+      items: [portraitItem],
+      activeId: portraitItem.id,
+      muted: true,
+      layoutMode: 'diptych-sync',
+    });
+    const root2 = d2.body.children.find(c => c.id === 'agy-wallpaper-engine-root');
+    const scene2 = root2.children[0];
+    const videos = scene2.children.filter(c => c.tagName === 'VIDEO');
+    const panels = scene2.children.filter(c => c.className === 'wp-panel');
+    assert.equal(videos.length, 1, 'exactly one single-decoder <video>');
+    assert.equal(panels.length, 1, 'canvas compositor mounts inside one host panel');
+    assert.equal(panels[0].children[0].tagName, 'CANVAS');
+    assert.ok(drawCalls.length >= 2, 'compositor painted both halves');
+    const lastTwo = drawCalls.slice(-2);
+    const canvasW = panels[0].children[0].width;
+    assert.equal(lastTwo[0][5], 0, 'left half starts at x=0');
+    assert.equal(lastTwo[0][7] + lastTwo[1][7], canvasW, 'left + right widths cover the full canvas seamlessly');
+    assert.equal(lastTwo[1][5], lastTwo[0][7], 'right half starts exactly where left half ends');
+    inst2.dispose();
   });
 
   test('dispose is idempotent and leaves zero listeners behind', () => {

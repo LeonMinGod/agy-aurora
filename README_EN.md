@@ -73,17 +73,17 @@ player over HTTP Range requests. **File size is irrelevant; disk cost is always 
 
 | Layout | Behaviour |
 | --- | --- |
-| `auto` | Picks the best layout below from window aspect + media orientation |
+| `auto` | Picks single, dual-sync, or 3-panel sync from window aspect + media aspect (e.g. 3:4 portrait or medium wide windows → dual sync; tall 9:16 on wide displays → 3-panel sync) |
+| `diptych-sync` | **Single-decoder 4K60**: one `<video>` composited onto two side-by-side panels via Canvas |
+| `triptych-sync` | **Single-decoder 4K60**: one `<video>` composited onto three vertical panels via Canvas |
 | `cover` | Scale to fill, crop the overflow |
 | `contain` | Full image, letterboxed |
 | `blur-wings` | Centred full image, both sides filled with a blurred copy |
 | `tile-x` | Repeat the media horizontally |
-| `triptych-sync` | **Single-decoder 4K60**: one `<video>` composited onto three vertical panels via Canvas; side panels fall back to posters |
-| `triptych-multi` | Three independent slots playing different media, each assignable and rotatable |
 
-> **Why does single-decoder matter?** The obvious approach opens three `<video>` elements,
-> tripling decode load — 4K stutters immediately. `triptych-sync` decodes one stream and
-> slices it onto three panels with Canvas, so 4K60 stays smooth.
+> **Why does single-decoder matter?** Opening multiple `<video>` elements multiplies decode load —
+> 4K stutters immediately. Both `diptych-sync` and `triptych-sync` decode one stream and slice it
+> onto 2 or 3 panels with Canvas, so 4K60 stays smooth.
 
 ### 🎮 Steam Wallpaper Engine sync (zero-copy)
 
@@ -108,8 +108,6 @@ player over HTTP Range requests. **File size is irrelevant; disk cost is always 
 
 - Interval from **10 seconds to 24 hours**, sequential or random.
 - Scope: whole library / current playlist / pinned only.
-- In mixed triptych mode the rotation moves in groups (sequential roll or a random triple),
-  not one cell at random.
 - Switching to web backdrop mode pauses the timer automatically and resumes on switch-back —
   the background will not change while you are watching something.
 - Playback also pauses when the page is hidden, the window blurs, or the OS requests reduced
@@ -137,7 +135,6 @@ Hold **`Ctrl+Alt`** to summon a floating control bar (works during video playbac
 - **Speed**: `0.5x → 0.75x → 1x → 1.25x → 1.5x → 2x`, cycling.
 - **Volume / mute**: drag to set, `↑/↓` adjusts by 10%.
 - **Bare-key remote while the HUD is on screen**: `Space` toggles play/pause, `←/→` seeks 5 s (hold `Shift` for 30 s), `↑/↓` trims volume — exactly like a normal player, no chord needed.
-- **Source switching**: pick which of the three videos in mixed triptych the HUD controls.
 - **📌 Pin**: `Ctrl+Alt+P` keeps the bar open after you release the chord.
 - **👁 Peek**: `Alt+V` or the eye button fades the UI to 12% for distraction-free viewing; auto-hiding or closing the floating HUD does **not** cancel Peek — click the eye again, press `Alt+V`, or press `Esc` to restore.
 
@@ -537,9 +534,10 @@ All tests use temp directories and clean up after themselves. `npm test` runs
 Only `import` (copying the file into the plugin folder) has the 256 MiB cap. Using
 `+ Link local files (zero-copy)` has no size limit at all — prefer that.
 
-**In synced triptych mode only the centre panel moves.**
-That is the design. The outer panels use posters so only one stream is decoded, which is
-what makes 4K60 viable. Use `mixed triptych` if you want three independent videos.
+**Does dual / 3-panel sync hurt 4K60 performance?**
+No — both `diptych-sync` and `triptych-sync` decode a single `<video>` stream and composite it
+onto 2 or 3 panels via Canvas with an adaptive 4K frame budget. For extra battery savings, switch
+**Settings → Multi-panel mode** to **Single live (Saver)** so secondary panels fall back to static posters.
 
 **Do I need ffmpeg?**
 No. If present on `PATH` it is auto-discovered and adds resolution/duration plus a
