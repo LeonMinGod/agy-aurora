@@ -406,15 +406,17 @@ describe('engine layout helpers', () => {
     assert.equal(plan2.panels[1].posterOnly, true, 'the right panel uses a static poster');
   });
 
-  test('resolveCanvasBudget scales 4K down and respects the smooth tier', () => {
+  test('resolveCanvasBudget keeps smooth 60fps pacing while scaling 4K canvas pixels down', () => {
     const { resolveCanvasBudget } = engine.api;
     const auto4k = resolveCanvasBudget({ triptychEconomy: 'auto' }, 3840, 2160);
     assert.equal(auto4k.tier, 'auto-4k');
-    assert.ok(auto4k.maxPixels <= 3840 * 2160);
+    assert.equal(auto4k.fps, 60, 'auto-4k keeps smooth 60fps rVFC pacing instead of 24fps judder');
+    assert.ok(auto4k.maxPixels <= 1920 * 1080);
 
     const smooth = resolveCanvasBudget({ triptychEconomy: 'smooth' }, 3840, 2160);
     assert.equal(smooth.tier, 'smooth-4k');
-    assert.equal(smooth.fps, 30);
+    assert.equal(smooth.fps, 60);
+    assert.ok(smooth.maxPixels > auto4k.maxPixels);
   });
 });
 
@@ -640,6 +642,85 @@ describe('createWallpaperEngine', () => {
     assert.equal(lastTwo[0][5], 0, 'left half starts at x=0');
     assert.equal(lastTwo[0][7] + lastTwo[1][7], canvasW, 'left + right widths cover the full canvas seamlessly');
     assert.equal(lastTwo[1][5], lastTwo[0][7], 'right half starts exactly where left half ends');
+    inst2.dispose();
+  });
+
+  test('canvas compositor uses opaque 2D context, clips tile-x overdraw, and auto-detects unprobed portrait videos', async () => {
+    // 1. Opaque context + clipped tile-x (no offscreen overdraw).
+    const d1 = createDom();
+    const ctxOpts = [];
+    const tileDraws = [];
+    const origCreate1 = d1.doc.createElement.bind(d1.doc);
+    d1.doc.createElement = tag => {
+      const node = origCreate1(tag);
+      if (String(tag).toLowerCase() === 'canvas') {
+        node.getContext = (_kind, opts) => {
+          ctxOpts.push(opts);
+          return { drawImage(...args) { tileDraws.push(args); } };
+        };
+      }
+      return node;
+    };
+    const inst1 = engine.api.createWallpaperEngine({
+      document: d1.doc,
+      window: d1.win,
+      resolveMediaUrl: item => item.mediaUrl,
+      resolvePosterUrl: item => item.posterUrl,
+    });
+    await inst1.applyState({
+      enabled: true,
+      items: [landscapeItem],
+      activeId: landscapeItem.id,
+      muted: true,
+      layoutMode: 'tile-x',
+    });
+    assert.equal(ctxOpts[0]?.alpha, false, 'backdrop canvas requests an opaque 2D context');
+    const canvas1 = d1.body.children.find(c => c.id === 'agy-wallpaper-engine-root').children[0].children.find(c => c.className === 'wp-panel').children[0];
+    assert.ok(tileDraws.length >= 1, 'tile-x painted');
+    for (const call of tileDraws) {
+      assert.ok(call[5] >= 0, 'clipped dx never negative');
+      assert.ok(call[5] + call[7] <= canvas1.width, 'clipped right edge never exceeds canvas width');
+    }
+    inst1.dispose();
+
+    // 2. Linked video with missing w/h metadata (w=0, h=0, orientation='square') auto-upgrades to diptych-sync once real videoWidth/Height load.
+    const unprobedPortrait = {
+      ...portraitItem,
+      id: 'wp_dddddddddddddddd',
+      width: 0,
+      height: 0,
+      orientation: 'square',
+    };
+    const d2 = createDom();
+    const origCreate2 = d2.doc.createElement.bind(d2.doc);
+    d2.doc.createElement = tag => {
+      const node = origCreate2(tag);
+      if (String(tag).toLowerCase() === 'video') {
+        node.videoWidth = 1080;
+        node.videoHeight = 1440; // real 3:4 portrait -> should auto-pick diptych-sync on 1600x900
+      } else if (String(tag).toLowerCase() === 'canvas') {
+        node.getContext = () => ({ drawImage() {} });
+      }
+      return node;
+    };
+    const statuses = [];
+    const inst2 = engine.api.createWallpaperEngine({
+      document: d2.doc,
+      window: d2.win,
+      resolveMediaUrl: item => item.mediaUrl,
+      resolvePosterUrl: item => item.posterUrl,
+      onStatusChange: info => statuses.push(info),
+    });
+    await inst2.applyState({
+      enabled: true,
+      items: [unprobedPortrait],
+      activeId: unprobedPortrait.id,
+      muted: true,
+      layoutMode: 'auto',
+    });
+    await new Promise(resolve => setTimeout(resolve, 25));
+    const readyLayouts = statuses.filter(s => s.status === 'ready').map(s => s.layout);
+    assert.equal(readyLayouts.at(-1), 'diptych-sync', 'runtime video dimensions auto-upgrade unprobed 3:4 portrait to diptych-sync');
     inst2.dispose();
   });
 
