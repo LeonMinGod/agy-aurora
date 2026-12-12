@@ -113,7 +113,7 @@
 - 面板以原生 DOM 挂进宿主窗口（不用 iframe），和整窗背景共用同一个引擎，改动立即生效，不会出现第二路声音。
 - 设置页右半边镂空露出真实背景，调遮光、模糊、对齐时所见即所得。
 - 右侧插件栏的 Aux Pane 显示运行状态，并提供快捷遥控（开关、暂停、静音、上一张 / 下一张、切网页模式、遮光和模糊）。
-- 界面支持中文 / 英文，在 Studio 顶栏切换。
+- 界面（含悬浮播放器）支持中文 / 英文，默认跟随 `AGY_AURORA_LANGUAGE`（默认 `zh-CN`），也可以在「设置与热键」页临时切换（不保存）。
 
 ---
 
@@ -163,6 +163,7 @@ npm run uninstall:local -- --purge-data  # 连插件自己的数据一起删
 | `AGY_AURORA_CDP_PORT` | 直接指定调试端口 |
 | `AGY_AURORA_PASSIVE_ROTATOR` | `1` = 不启动本地轮换定时器（由主进程统一 tick） |
 | `AGY_AURORA_MUTE_STUDIO_PREVIEW` | `1` = 静音 Studio 侧预览，避免二次回声 |
+| `AGY_AURORA_LANGUAGE` | 界面语言（默认 `zh-CN`，非 `zh` 开头即英文） |
 | `AGY_LAB_GEMINI_DIR` | 覆盖宿主配置根目录 |
 | `AGY_AURORA_PLUGINS_DIR` | 覆盖插件安装目录 |
 | `FFMPEG_PATH` / `FFPROBE_PATH` | 指定 ffmpeg / ffprobe |
@@ -229,8 +230,7 @@ agy-aurora/
 │   ├── wallpaper-store.mjs   # 状态、链接、播放列表、Steam、轮换
 │   ├── wallpaper-http.mjs    # 路由、Range 流、票据
 │   ├── wallpaper-engine.js   # 背景渲染引擎
-│   ├── wallpaper-ui.js       # Studio 界面
-│   └── locales/              # 多语言文案包（目前未被引用）
+│   └── wallpaper-ui.js       # Studio 界面
 ├── scripts/                  # install / uninstall
 ├── tests/
 ├── docs/previews/

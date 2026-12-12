@@ -87,6 +87,23 @@ describe('hotkeys', () => {
     assert.equal(normalizeHotkey('Ctrl++P'), null, 'empty segments are invalid');
     assert.equal(normalizeHotkey(42), null);
   });
+
+  test('rejects a hotkey already bound to another action', async () => {
+    await assert.rejects(
+      () => store.updateConfig({ hotkeys: { toggleMute: 'alt+0' } }),
+      err => err.statusCode === 400 && /Alt\+0/.test(err.message) && /togglePause/.test(err.message)
+    );
+    assert.equal((await store.getState()).hotkeys.toggleMute, DEFAULT_HOTKEYS.toggleMute, 'state is unchanged');
+  });
+
+  test('accepts a swap that ends conflict-free and allows unbinding', async () => {
+    await store.updateConfig({ hotkeys: { togglePause: 'Alt+1', toggleMute: 'Alt+0' } });
+    await store.updateConfig({ hotkeys: { toggleStop: '' } });
+    const { hotkeys } = await store.getState();
+    assert.equal(hotkeys.togglePause, 'Alt+1');
+    assert.equal(hotkeys.toggleMute, 'Alt+0');
+    assert.equal(hotkeys.toggleStop, '');
+  });
 });
 
 // --- zero-copy linking ----------------------------------------------------

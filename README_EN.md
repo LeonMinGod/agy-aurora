@@ -77,7 +77,7 @@ Multi-panel layouts decode a single `<video>` and split it with a 60fps Canvas c
 - Sites' own "pause on blur / background tab" scripts are intercepted, so video keeps playing while you code.
 - **🎞 Video only** finds the main video (skipping sidebar and floating ads) and fills the frame with it. `<webview>` only.
 - **⛶ Set as Wallpaper** turns the page you're watching into the full-window backdrop without reloading or interrupting playback. Clicking a chat in the left sidebar does the same.
-- **⛶ Fullscreen** or `Alt+W` makes the backdrop page clickable, scrollable, and sign-in-able; the top **返回写代码 (Esc)** bar takes you back.
+- **⛶ Fullscreen** or `Alt+W` makes the backdrop page clickable, scrollable, and sign-in-able; the top **Back to coding (Esc)** bar takes you back.
 - **Smart embed** (on by default) rewrites Bilibili / YouTube / Twitch video links to their official player pages; direct `.mp4` / `.webm` / `.mov` and image links play natively.
 - Bookmarks can be starred; history keeps the last 30 pages, with per-entry delete and clear-all.
 - When Studio is opened in a regular browser tab (e.g. `npm start`) there's no `<webview>`, so it falls back to a `sandbox`ed iframe.
@@ -113,7 +113,7 @@ All can be re-recorded under **Settings** (must include Ctrl / Shift / Alt); lea
 - The panel is mounted as native DOM in the host window (no iframe) and shares one engine with the full-window backdrop, so changes apply instantly and you never get a second audio stream.
 - The right half of Settings is see-through to the real backdrop, so dim, blur, and alignment changes are live.
 - The Aux Pane in the right-hand plugin bar shows status and a quick remote (on/off, pause, mute, previous/next, web mode, dim and blur).
-- UI is available in Chinese and English; switch from the Studio top bar.
+- The UI (floating player included) is available in Chinese and English. It follows `AGY_AURORA_LANGUAGE` (default `zh-CN`), and you can switch temporarily from the **Settings** tab (not saved).
 
 ---
 
@@ -163,6 +163,7 @@ npm run uninstall:local -- --purge-data  # also remove the plugin's own data
 | `AGY_AURORA_CDP_PORT` | Explicit debug port |
 | `AGY_AURORA_PASSIVE_ROTATOR` | `1` = don't arm the local rotate timer (the main process ticks it) |
 | `AGY_AURORA_MUTE_STUDIO_PREVIEW` | `1` = mute the Studio-side preview to avoid double audio |
+| `AGY_AURORA_LANGUAGE` | UI language (default `zh-CN`; anything not starting with `zh` means English) |
 | `AGY_LAB_GEMINI_DIR` | Override the host config root |
 | `AGY_AURORA_PLUGINS_DIR` | Override the plugins folder |
 | `FFMPEG_PATH` / `FFPROBE_PATH` | Explicit ffmpeg / ffprobe |
@@ -229,8 +230,7 @@ agy-aurora/
 │   ├── wallpaper-store.mjs   # state, links, playlists, Steam, rotation
 │   ├── wallpaper-http.mjs    # routes, Range streaming, tickets
 │   ├── wallpaper-engine.js   # backdrop renderer
-│   ├── wallpaper-ui.js       # Studio UI
-│   └── locales/              # translation pack (not referenced yet)
+│   └── wallpaper-ui.js       # Studio UI
 ├── scripts/                  # install / uninstall
 ├── tests/
 ├── docs/previews/

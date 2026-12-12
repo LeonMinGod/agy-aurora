@@ -1108,6 +1108,7 @@ describe('cinema HUD and in-place fullscreen', () => {
     assert.equal(guest.getAttribute('allowpopups'), null);
     assert.equal(guest.src, 'https://video.example.com/watch/1');
     assert.equal(instance.canWebVideoFocus(), true);
+    assert.equal(instance.usesWebview(), true);
 
     assert.equal(await instance.setWebVideoFocus(true), false, 'nothing runs before the guest is ready');
     assert.deepEqual(calls, []);
@@ -1329,6 +1330,43 @@ describe('cinema HUD and in-place fullscreen', () => {
     const { instance } = engineWithVideo();
     await instance.applyState({ enabled: true, backdropMode: 'web', webUrl: 'https://example.com/page', items: [], activeId: '' });
     assert.equal(instance.canWebVideoFocus(), false);
+    assert.equal(instance.usesWebview(), false);
+    instance.dispose();
+  });
+
+  test('HUD and web exit bar follow the locale and are rebuilt by setLocale', async () => {
+    const d = createDom();
+    const instance = engine.api.createWallpaperEngine({
+      document: d.doc,
+      window: d.win,
+      resolveMediaUrl: item => item.mediaUrl,
+      resolvePosterUrl: item => item.posterUrl,
+      onHotkeyAction: () => {},
+      locale: 'en',
+    });
+    const find = (node, pred) => {
+      if (!node) return null;
+      if (pred(node)) return node;
+      for (const child of node.children || []) { const hit = find(child, pred); if (hit) return hit; }
+      return null;
+    };
+    const huds = () => d.body.children.filter(c => c.id === 'agy-wallpaper-cinema-hud');
+    const hudTitle = action => find(huds()[0], n => n.getAttribute?.('data-action') === action)?.getAttribute('title');
+
+    await instance.applyState({ enabled: true, items: [landscapeItem], activeId: landscapeItem.id, layoutMode: 'cover' });
+    assert.equal(instance.showCinemaHud(true), true);
+    assert.equal(hudTitle('open-panel'), 'Open Aurora panel (Alt+A)');
+    instance.setLocale('zh-CN');
+    assert.equal(huds().length, 1, 'the old HUD is replaced, not duplicated');
+    assert.equal(hudTitle('open-panel'), '打开极光面板 (Alt+A)');
+
+    await instance.applyState({ enabled: true, backdropMode: 'web', webUrl: 'https://example.com/page', items: [], activeId: '' });
+    assert.equal(instance.setWebInteractive(true), true);
+    const exitText = () => find(d.doc.getElementById('agy-wallpaper-web-exit-bar'), n => n.getAttribute?.('data-action') === 'web-exit')?.textContent;
+    assert.equal(exitText(), '返回写代码 (Esc)');
+    instance.setLocale('en');
+    assert.equal(exitText(), 'Back to coding (Esc)');
+    assert.equal(instance.isWebInteractive(), true, 'switching language keeps interactive mode');
     instance.dispose();
   });
 

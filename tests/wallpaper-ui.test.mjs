@@ -375,6 +375,28 @@ describe('noBackdropEngine + externalEngine', () => {
     assert.equal(closed, 1, 'closes overlay straight into fullscreen wallpaper');
   });
 
+  test('the browser loading hint only blames X-Frame-Options for the iframe fallback', async () => {
+    const state = { ...STATE, backdropMode: 'web', webUrl: 'https://example.com/clip' };
+    const notes = nodes => nodes().filter(n => n.className === 'wp-note').map(n => n.textContent).join('\n');
+    const webview = await mountStudio({ noBackdropEngine: true, externalEngine: { ...stubView(), usesWebview: () => true } }, { state });
+    assert.match(notes(webview.nodes), /内置浏览器加载中…/);
+    assert.doesNotMatch(notes(webview.nodes), /X-Frame-Options/);
+    const iframe = await mountStudio({ noBackdropEngine: true, externalEngine: { ...stubView(), usesWebview: () => false } }, { state });
+    assert.match(notes(iframe.nodes), /X-Frame-Options/);
+  });
+
+  test('the language toggle switches the engine HUD language too', async () => {
+    const seen = [];
+    const external = { ...stubView(), setLocale: locale => seen.push(locale) };
+    const { byKey } = await mountStudio({ noBackdropEngine: true, externalEngine: external });
+    byKey('nav-settings').dispatchEvent({ type: 'click' });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    byKey('language').dispatchEvent({ type: 'click' });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    byKey('language').dispatchEvent({ type: 'click' });
+    assert.deepEqual(seen, ['en', 'zh-CN']);
+  });
+
   test('🎞 只看视频 says so plainly when the page is a plain iframe', async () => {
     const external = { ...stubView(), canWebVideoFocus: () => false, setWebVideoFocus() { throw new Error('must not be called'); }, isWebVideoFocus: () => false };
     const state = { ...STATE, backdropMode: 'web', webUrl: 'https://example.com/clip' };

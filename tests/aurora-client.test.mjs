@@ -85,6 +85,7 @@ function loadClient({ withEngine = true, withStudio = true, state = SAMPLE_STATE
   const dom = createDomEnvironment();
   const calls = [];
   const engineInstances = [];
+  const engineOptions = [];
 
   const fakeFetch = (url, init = {}) => {
     // Real fetch rejects an unparsable URL; never let a malformed one look fine here.
@@ -119,6 +120,7 @@ function loadClient({ withEngine = true, withStudio = true, state = SAMPLE_STATE
     engineFactory.createWallpaperEngine = options => {
       const instance = realCreate(options);
       engineInstances.push(instance);
+      engineOptions.push(options);
       return instance;
     };
   }
@@ -135,7 +137,7 @@ function loadClient({ withEngine = true, withStudio = true, state = SAMPLE_STATE
   };
   const byKey = key => overlayNodes().find(node => node.dataset?.key === key) || null;
 
-  return { api, boot, dom, calls, fakeFetch, engineInstances, overlayNodes, byKey };
+  return { api, boot, dom, calls, fakeFetch, engineInstances, engineOptions, overlayNodes, byKey };
 }
 
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
@@ -165,6 +167,15 @@ describe('aurora client module surface', () => {
     assert.equal(typeof globalThis.__agyWallpaperEngine.createWallpaperEngine, 'function');
     assert.equal(globalThis.__agyAuroraClient.createAuroraClient !== globalThis.__agyWallpaperEngine.createWallpaperEngine, true);
     assert.equal(typeof api.createAuroraClient, 'function');
+  });
+
+  test('the window engine gets the bootstrap locale so the HUD matches the panel language', async () => {
+    const { api, boot, engineOptions } = loadClient({ withEngine: true });
+    boot({ ...BOOT_CONFIG, locale: 'en' });
+    await tick(20);
+    assert.equal(engineOptions.length, 1);
+    assert.equal(engineOptions[0].locale, 'en');
+    api.dispose();
   });
 
   test('the global surface forwards the Aux Pane keyboard remote into the live engine', async () => {
