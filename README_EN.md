@@ -566,6 +566,9 @@ and `Alt+9` turns the engine off instantly.
 - The layout and zero-copy ideas come from everyday use of Wallpaper Engine, but this
   project is not affiliated with Valve or Wallpaper Engine and ships none of their code
   or assets.
+- The optional Antigravity host UI localization engine (`lib/host-i18n.js`) is adapted
+  from [WhiteBr1ck/agy-powertools](https://github.com/WhiteBr1ck/agy-powertools) under
+  the MIT License.
 - Thanks to Antigravity for a clean sidecar extension mechanism.
 
 ## License

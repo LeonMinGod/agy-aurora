@@ -110,12 +110,15 @@ function readInjectables() {
   // The Studio UI is injected too: the host panel mounts it as native DOM, so it
   // must already be defined in the window before `aurora-client.js` boots.
   const studio = read('wallpaper-ui.js');
+  // Optional Antigravity host UI localization engine (MIT, adapted from agy-powertools).
+  const hostI18n = read('host-i18n.js');
   const client = read('aurora-client.js');
-  const parts = [engine, studio, client].filter(Boolean);
+  const parts = [engine, studio, hostI18n, client].filter(Boolean);
   // The client is mandatory; without it there is nothing to boot.
   return {
     engine,
     studio,
+    hostI18n,
     client,
     source: engine && studio && client ? `${parts.join('\n;\n')}\n;` : ''
   };
