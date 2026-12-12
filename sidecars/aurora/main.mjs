@@ -34,9 +34,9 @@ const LOOPBACK = '127.0.0.1';
 const DEFAULT_LANGUAGE = 'zh-CN';
 const VERSION = (() => {
   try {
-    return JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))?.version || '1.2.13';
+    return JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))?.version || '1.2.14';
   } catch {
-    return '1.2.13';
+    return '1.2.14';
   }
 })();
 
