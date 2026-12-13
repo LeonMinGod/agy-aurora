@@ -766,6 +766,48 @@ describe('cinema HUD and in-place fullscreen', () => {
     instance.dispose();
   });
 
+  test('Ctrl+Alt opens the HUD on a still image wallpaper with only the wallpaper controls', async () => {
+    const d = createDom();
+    const actions = [];
+    const controls = [];
+    const instance = engine.api.createWallpaperEngine({
+      document: d.doc,
+      window: d.win,
+      resolveMediaUrl: item => item.mediaUrl,
+      resolvePosterUrl: item => item.posterUrl,
+      onHotkeyAction: action => actions.push(action),
+      onControlChange: patch => controls.push(patch),
+    });
+    const find = (node, pred) => {
+      if (!node) return null;
+      if (pred(node)) return node;
+      for (const child of node.children || []) { const hit = find(child, pred); if (hit) return hit; }
+      return null;
+    };
+    const stillItem = { ...landscapeItem, id: 'wp_cccccccccccccccc', label: 'Still frame', mediaType: 'image', mimeType: 'image/png' };
+    await instance.applyState({ enabled: true, items: [stillItem], activeId: stillItem.id, layoutMode: 'cover', muted: true });
+    assert.equal(instance.getLiveVideos().length, 0, 'a still image has no video');
+
+    d.dispatchTo('doc', 'keydown', { code: 'AltLeft', key: 'Alt', ctrlKey: true, altKey: true, target: d.body });
+    const hud = d.body.children.find(c => c.id === 'agy-wallpaper-cinema-hud');
+    assert.ok(hud, 'the HUD is mounted for a still wallpaper');
+    assert.equal(hud.getAttribute('data-open'), 'true', 'Ctrl+Alt opens it');
+    assert.equal(hud.getAttribute('data-mode'), 'image');
+    assert.equal(find(hud, n => /agy-wp-hud-title/.test(String(n.className || '')))?.textContent, 'Still frame');
+
+    find(hud, n => n.getAttribute?.('data-action') === 'next-wallpaper').dispatchEvent({ type: 'click' });
+    assert.deepEqual(actions.slice(-1), ['nextWallpaper'], 'next works from the image HUD');
+
+    // No media to drive: bare arrows / Space must stay with the editor and never touch the saved volume.
+    let prevented = 0;
+    for (const key of ['ArrowDown', 'ArrowRight', ' ']) {
+      d.dispatchTo('doc', 'keydown', { code: key === ' ' ? 'Space' : key, key, target: d.body, preventDefault() { prevented++; } });
+    }
+    assert.equal(prevented, 0, 'bare keys are not swallowed on a still wallpaper');
+    assert.equal(controls.some(p => 'volume' in p || 'muted' in p), false, 'volume is untouched');
+    instance.dispose();
+  });
+
   test('with the HUD open, bare Space / arrows act as a media remote on the live video', async () => {
     const { d, instance } = engineWithVideo();
     try {

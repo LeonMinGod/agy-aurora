@@ -84,7 +84,7 @@ Multi-panel layouts decode a single `<video>` and split it with a 60fps Canvas c
 
 ### 🎥 `Ctrl+Alt` cinema player
 
-Hold `Ctrl+Alt` to show the floating player, release to hide it. It's draggable and remembers its position.
+Hold `Ctrl+Alt` to show the floating player, release to hide it. It's draggable and remembers its position. On image / GIF wallpapers it shows just the title, previous / next and the panel / peek / pin buttons.
 
 - Seek, speed (0.5x – 2x), volume / mute.
 - While it's visible: `Space` play/pause, `←/→` seek 5 s (`Shift` for 30 s), `↑/↓` volume ±10%.
