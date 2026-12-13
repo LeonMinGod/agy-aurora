@@ -90,7 +90,8 @@ export function createDomEnvironment() {
         setProperty(key, value) { this._props.set(key, String(value)); },
         getPropertyValue(key) { return this._props.get(key) || ''; }
       },
-      appendChild(child) { child.parentNode = this; this.children.push(child); return child; },
+      // Like the real DOM, inserting a node that already has a parent moves it.
+      appendChild(child) { child.parentNode?.removeChild?.(child); child.parentNode = this; this.children.push(child); return child; },
       append(...nodes) { for (const node of nodes) if (node) this.appendChild(node); },
       prepend(...nodes) {
         const ref = this.children[0] || null;
@@ -100,6 +101,8 @@ export function createDomEnvironment() {
         }
       },
       insertBefore(child, ref) {
+        if (child === ref) return child;
+        child.parentNode?.removeChild?.(child);
         child.parentNode = this;
         const at = this.children.indexOf(ref);
         if (at < 0) this.children.push(child); else this.children.splice(at, 0, child);

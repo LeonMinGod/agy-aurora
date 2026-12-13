@@ -243,6 +243,48 @@ describe('sidebar navigation entry', () => {
     api.dispose();
   });
 
+  test('moves below the plugins row when the host renders that row after Aurora mounted', async () => {
+    const { api, dom } = loadClient();
+    const observers = [];
+    dom.win.MutationObserver = class { constructor(cb) { this.cb = cb; observers.push(this); } observe() {} disconnect() {} };
+    const nav = dom.doc.createElement('nav');
+    nav.setAttribute('data-testid', 'sidebar-navigation-items');
+    const newChat = dom.doc.createElement('a');
+    newChat.setAttribute('href', '/');
+    newChat.textContent = '新建会话';
+    nav.appendChild(newChat);
+    dom.body.appendChild(nav);
+
+    api.boot(BOOT_CONFIG);
+    await tick(20);
+    const btn = dom.doc.getElementById('agy-aurora-nav-btn');
+    assert.equal(nav.children.indexOf(btn), 1, 'only the new-chat row exists yet, so Aurora lands right after it');
+
+    // The host renders the rest of the list later, appended after Aurora's node.
+    const automations = dom.doc.createElement('button');
+    automations.textContent = '自动化任务';
+    const plugins = dom.doc.createElement('a');
+    plugins.setAttribute('href', '/customizations');
+    plugins.textContent = '插件';
+    nav.appendChild(automations);
+    nav.appendChild(plugins);
+
+    assert.ok(observers.length > 0, 'the sidebar watcher runs even though the first mount succeeded');
+    for (const o of observers) o.cb([]);
+    await tick(300);
+    assert.equal(nav.children.indexOf(btn), nav.children.indexOf(plugins) + 1, 'moved directly below the plugins row');
+    assert.equal(nav.children.filter(c => c === btn).length, 1, 'moved, not duplicated');
+
+    // Another script adding its own entry after Plugins must not make Aurora jump back and forth.
+    const other = dom.doc.createElement('span');
+    other.textContent = 'AGY Lab';
+    nav.insertBefore(other, plugins.nextSibling);
+    for (const o of observers) o.cb([]);
+    await tick(300);
+    assert.equal(nav.children.indexOf(btn), nav.children.indexOf(other) + 1, 'still below Plugins, left where it is');
+    api.dispose();
+  });
+
   test('mounts late once the sidebar appears', async () => {
     const { api, dom } = loadClient();
     api.boot(BOOT_CONFIG);

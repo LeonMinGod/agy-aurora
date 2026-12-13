@@ -67,7 +67,7 @@ Multi-panel layouts decode a single `<video>` and split it with a 60fps Canvas c
 ### 📚 Playlists & auto-rotate
 
 - Click `+` on a wallpaper card to queue it, and reorder with ←/→. Save with **💾 Save current** or **Save as new**; saved lists can be renamed and starred.
-- Click **▶ Rotate this list** to rotate on a timer: every 30 s – 1 h, in order or shuffled, with at least 2 items in the list. Rotation pauses in web mode.
+- Click **▶ Rotate this list** to rotate on a timer: every 30 s – 1 h, in order or shuffled, with at least 2 items in the list. Rotation pauses in web mode. ⏮ ⏭ and the previous / next hotkeys follow the same order setting (in shuffle, ⏮ returns to the item shown before).
 - Star (pin) wallpaper cards and filter the library by pinned items.
 - **Pause unfocused** and **Pause hidden** are off by default; **Reduced motion** is on. All three are in Settings.
 

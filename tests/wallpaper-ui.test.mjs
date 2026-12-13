@@ -375,6 +375,21 @@ describe('noBackdropEngine + externalEngine', () => {
     assert.equal(closed, 1, 'closes overlay straight into fullscreen wallpaper');
   });
 
+  test('playlist ⏮/⏭ go through /step so the shuffle order applies', async () => {
+    const state = { ...STATE, activePlaylistIds: [ITEM(2).id, ITEM(3).id], autoRotateOrder: 'random' };
+    const { byKey, calls } = await mountStudio({ noBackdropEngine: true, externalEngine: stubView() }, { state });
+    for (const [key, direction] of [['playlist-next', 'next'], ['playlist-prev', 'prev']]) {
+      const before = calls.length;
+      byKey(key).dispatchEvent({ type: 'click' });
+      await new Promise(resolve => setTimeout(resolve, 30));
+      const made = calls.slice(before);
+      const step = made.find(c => String(c.url).endsWith('/step'));
+      assert.ok(step, `${key} posts /step`);
+      assert.deepEqual(JSON.parse(step.init.body), { direction });
+      assert.equal(made.some(c => String(c.url).endsWith('/select')), false, `${key} makes no client-side sequential pick`);
+    }
+  });
+
   test('the browser loading hint only blames X-Frame-Options for the iframe fallback', async () => {
     const state = { ...STATE, backdropMode: 'web', webUrl: 'https://example.com/clip' };
     const notes = nodes => nodes().filter(n => n.className === 'wp-note').map(n => n.textContent).join('\n');

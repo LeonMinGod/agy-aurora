@@ -309,6 +309,48 @@ describe('playlists', () => {
     assert.equal(state.activeId, ids[3]);
   });
 
+  test('shuffle order: next draws at random from the list, prev returns to what played before', async () => {
+    const ids = await seed(6);
+    await store.playlist({ action: 'reorder', orderedIds: ids });
+    await store.select(ids[0]);
+    await store.updateConfig({ autoRotateOrder: 'random' });
+
+    let state = await store.getState();
+    let jumped = 0;
+    const seen = new Set();
+    for (let i = 0; i < 40; i++) {
+      const before = state.activeId;
+      state = await store.step('next');
+      assert.notEqual(state.activeId, before, 'shuffle never repeats the item on screen');
+      assert.ok(ids.includes(state.activeId), 'shuffle stays inside the list');
+      if (state.activeId !== ids[(ids.indexOf(before) + 1) % ids.length]) jumped++;
+      seen.add(state.activeId);
+    }
+    assert.ok(jumped > 0, 'next is not the sequential successor every time');
+    assert.ok(seen.size > 2, 'shuffle visits more than a neighbour pair');
+
+    const shown = state.activeId;
+    state = await store.step('next');
+    state = await store.step('prev');
+    assert.equal(state.activeId, shown, 'prev goes back to the previously shown item');
+  });
+
+  test('shuffle order also drives timed rotation', async () => {
+    const ids = await seed(6);
+    await store.playlist({ action: 'reorder', orderedIds: ids });
+    await store.select(ids[0]);
+    await store.updateConfig({ enabled: true, autoRotateEnabled: true, autoRotateScope: 'playlist', autoRotateOrder: 'random' });
+    let jumped = 0;
+    let state = await store.getState();
+    for (let i = 0; i < 40; i++) {
+      const before = state.activeId;
+      ({ state } = await store.rotateOnce({ force: true }));
+      assert.notEqual(state.activeId, before);
+      if (state.activeId !== ids[(ids.indexOf(before) + 1) % ids.length]) jumped++;
+    }
+    assert.ok(jumped > 0, 'timed rotation shuffles too');
+  });
+
   test('saves the current queue as a new named playlist and reloads it', async () => {
     const ids = await seed(3);
 
