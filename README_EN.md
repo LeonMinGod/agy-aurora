@@ -67,7 +67,7 @@ Multi-panel layouts decode a single `<video>` and split it with a 60fps Canvas c
 ### 📚 Playlists & auto-rotate
 
 - Click `+` on a wallpaper card to queue it, and reorder with ←/→. Save with **💾 Save current** or **Save as new**; saved lists can be renamed and starred.
-- Click **▶ Rotate this list** to rotate on a timer: every 30 s – 1 h, in order or shuffled, with at least 2 items in the list. Rotation pauses in web mode. ⏮ ⏭ and the previous / next hotkeys follow the same order setting (in shuffle, ⏮ returns to the item shown before).
+- Click **▶ Rotate this list** to rotate on a timer: every 30 s – 1 h, in order or shuffled, with at least 2 items in the list. Rotation pauses in web mode. ⏮ ⏭ and the previous / next hotkeys follow the same order setting (in shuffle, ⏮ walks back through what played, up to the last 50 items, and ⏭ replays forward before drawing at random again).
 - Star (pin) wallpaper cards and filter the library by pinned items.
 - **Pause unfocused** and **Pause hidden** are off by default; **Reduced motion** is on. All three are in Settings.
 
@@ -87,7 +87,7 @@ Multi-panel layouts decode a single `<video>` and split it with a 60fps Canvas c
 Hold `Ctrl+Alt` to show the floating player, release to hide it. It's draggable and remembers its position.
 
 - Seek, speed (0.5x – 2x), `«` `»` back / forward 10 s, volume / mute.
-- 🔀 Shuffle is the playlist's In order / Shuffle setting, so ⏮ ⏭ and auto-rotate follow it; `Auto | 2-up | 3-up` switches the layout, same as Layout in the panel. Both are hidden in web mode.
+- 🔀 Shuffle is the playlist's In order / Shuffle setting, so ⏮ ⏭ and auto-rotate follow it; the layout menu has the same options as Layout in the panel (Auto / Dual sync / 3-panel sync / Cover / Contain / Blur wings / Tile across). Both are hidden in web mode.
 - Image / GIF wallpapers use the same layout: the bar is read-only and counts down to the next auto-rotate (empty when auto-rotate is off); play / pause is the global pause, freezing a GIF and holding auto-rotate.
 - While it's visible: `Space` play/pause, `←/→` seek 5 s (`Shift` for 30 s), `↑/↓` volume ±10%.
 - `Ctrl+Alt+P` pins the player; `Alt+V` toggles Peek, fading the UI to 12%; `Esc` restores.

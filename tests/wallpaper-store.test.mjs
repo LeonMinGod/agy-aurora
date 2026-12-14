@@ -335,6 +335,30 @@ describe('playlists', () => {
     assert.equal(state.activeId, shown, 'prev goes back to the previously shown item');
   });
 
+  test('shuffle order: prev keeps walking back through what played, next replays forward', async () => {
+    const ids = await seed(8);
+    await store.playlist({ action: 'reorder', orderedIds: ids });
+    await store.updateConfig({ autoRotateOrder: 'random' });
+    // A fixed play order (shuffle picks land in history the same way, but may repeat).
+    const played = [ids[5], ids[2], ids[7], ids[0], ids[3]];
+    for (const id of played) await store.select(id);
+
+    let state;
+    for (let back = played.length - 2; back >= 0; back--) {
+      state = await store.step('prev');
+      assert.equal(state.activeId, played[back], `prev #${played.length - 1 - back} goes one further back`);
+    }
+    for (let fwd = 1; fwd < played.length; fwd++) {
+      state = await store.step('next');
+      assert.equal(state.activeId, played[fwd], `next replays forward to step ${fwd}`);
+    }
+    state = await store.step('next');
+    assert.notEqual(state.activeId, played.at(-1), 'past the newest item next draws at random again');
+    assert.ok(ids.includes(state.activeId));
+    state = await store.step('prev');
+    assert.equal(state.activeId, played.at(-1), 'and prev comes straight back');
+  });
+
   test('shuffle order also drives timed rotation', async () => {
     const ids = await seed(6);
     await store.playlist({ action: 'reorder', orderedIds: ids });

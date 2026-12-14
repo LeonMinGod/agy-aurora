@@ -856,7 +856,7 @@ describe('cinema HUD and in-place fullscreen', () => {
     instance.dispose();
   });
 
-  test('HUD shuffle and layout buttons write autoRotateOrder / layoutMode; no ±30 buttons', async () => {
+  test('HUD shuffle button and layout menu write autoRotateOrder / layoutMode; no ±30 buttons', async () => {
     const { d, instance, controls } = engineWithVideo();
     try {
       await instance.applyState({ enabled: true, items: [landscapeItem], activeId: landscapeItem.id, layoutMode: 'auto', autoRotateOrder: 'sequential' });
@@ -881,14 +881,25 @@ describe('cinema HUD and in-place fullscreen', () => {
       shuffle.dispatchEvent({ type: 'click' });
       assert.deepEqual(controls.at(-1), { autoRotateOrder: 'sequential' });
 
-      const layoutBtn = mode => find(hud, n => n.getAttribute?.('data-layout') === mode);
-      assert.equal(layoutBtn('auto').getAttribute('aria-pressed'), 'true');
-      layoutBtn('triptych-sync').dispatchEvent({ type: 'click' });
-      assert.deepEqual(controls.at(-1), { layoutMode: 'triptych-sync' });
-      assert.equal(layoutBtn('triptych-sync').getAttribute('aria-pressed'), 'true');
-      assert.equal(layoutBtn('auto').getAttribute('aria-pressed'), 'false');
+      // Layout menu: the same 7 options as the panel's Layout select.
+      const wrap = find(hud, n => /agy-wp-hud-layout\b/.test(String(n.className || '')) && !/-btn|-menu/.test(String(n.className || '')));
+      const menuBtn = byAction('layout-menu');
+      const item = mode => find(hud, n => n.getAttribute?.('data-layout') === mode);
+      assert.equal(menuBtn.getAttribute('title'), '布局：自动适配');
+      const modes = ['auto', 'diptych-sync', 'triptych-sync', 'cover', 'contain', 'blur-wings', 'tile-x'];
+      assert.deepEqual(modes.filter(m => item(m)), modes, 'every panel layout is in the menu');
+      assert.equal(item('auto').getAttribute('aria-checked'), 'true');
+      assert.equal(wrap.getAttribute('data-open'), 'false');
+      menuBtn.dispatchEvent({ type: 'click' });
+      assert.equal(wrap.getAttribute('data-open'), 'true', 'the button opens the menu');
+      item('blur-wings').dispatchEvent({ type: 'click' });
+      assert.deepEqual(controls.at(-1), { layoutMode: 'blur-wings' });
+      assert.equal(wrap.getAttribute('data-open'), 'false', 'picking closes the menu');
+      assert.equal(item('blur-wings').getAttribute('aria-checked'), 'true');
+      assert.equal(item('auto').getAttribute('aria-checked'), 'false');
+      assert.equal(menuBtn.getAttribute('title'), '布局：柔光侧翼');
       const writes = controls.length;
-      layoutBtn('triptych-sync').dispatchEvent({ type: 'click' });
+      item('blur-wings').dispatchEvent({ type: 'click' });
       assert.equal(controls.length, writes, 're-picking the current layout writes nothing');
     } finally {
       instance.dispose();
