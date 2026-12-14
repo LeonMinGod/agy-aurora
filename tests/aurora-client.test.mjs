@@ -722,6 +722,19 @@ describe('state and control sync', () => {
     api.dispose();
   });
 
+  test('HUD shuffle / layout changes are persisted through /config', async () => {
+    const { api, dom, calls } = loadClient();
+    buildSidebar(dom);
+    api.boot(BOOT_CONFIG);
+    await tick(30);
+    api.pushControl({ autoRotateOrder: 'random' });
+    api.pushControl({ layoutMode: 'diptych-sync' });
+    await tick(220);
+    const body = JSON.parse(String(calls.filter(c => String(c.url).endsWith('/config')).at(-1).init.body));
+    assert.deepEqual(body.patch, { autoRotateOrder: 'random', layoutMode: 'diptych-sync' });
+    api.dispose();
+  });
+
   test('out-of-range control values are clamped before they reach the server', async () => {
     const { api, dom, calls } = loadClient();
     buildSidebar(dom);

@@ -739,14 +739,16 @@ describe('createWallpaperEngine', () => {
 describe('cinema HUD and in-place fullscreen', () => {
   function engineWithVideo() {
     const d = createDom();
+    const controls = [];
     const instance = engine.api.createWallpaperEngine({
       document: d.doc,
       window: d.win,
       resolveMediaUrl: item => item.mediaUrl,
       resolvePosterUrl: item => item.posterUrl,
       onHotkeyAction: () => {},
+      onControlChange: patch => controls.push(patch),
     });
-    return { d, instance };
+    return { d, instance, controls };
   }
 
   test('Ctrl+Alt opens the cinema HUD when a video is live', async () => {
@@ -766,7 +768,7 @@ describe('cinema HUD and in-place fullscreen', () => {
     instance.dispose();
   });
 
-  test('Ctrl+Alt opens the HUD on a still image wallpaper with only the wallpaper controls', async () => {
+  test('Ctrl+Alt opens the HUD on a still image wallpaper with a read-only bar and wallpaper controls', async () => {
     const d = createDom();
     const actions = [];
     const controls = [];
@@ -805,7 +807,92 @@ describe('cinema HUD and in-place fullscreen', () => {
     }
     assert.equal(prevented, 0, 'bare keys are not swallowed on a still wallpaper');
     assert.equal(controls.some(p => 'volume' in p || 'muted' in p), false, 'volume is untouched');
+
+    // Same player layout as video: a read-only bar (no auto-rotate here) and a working pause.
+    const seek = find(hud, n => /agy-wp-hud-seek/.test(String(n.className || '')));
+    assert.equal(seek.disabled, true, 'the bar cannot be dragged on a still wallpaper');
+    assert.equal(find(hud, n => /agy-wp-hud-time-dur/.test(String(n.className || ''))).textContent, '--:--');
+    assert.equal(find(hud, n => /agy-wp-hud-progress/.test(String(n.className || ''))).getAttribute('title'), '自动轮播未开启');
+    const play = find(hud, n => n.getAttribute?.('data-action') === 'toggle-play');
+    play.dispatchEvent({ type: 'click' });
+    assert.deepEqual(controls.at(-1), { paused: true }, 'play / pause drives the global pause');
+    assert.equal(hud.getAttribute('data-paused'), 'true');
+    play.dispatchEvent({ type: 'click' });
+    assert.deepEqual(controls.at(-1), { paused: false });
     instance.dispose();
+  });
+
+  test('the still-wallpaper bar counts down to the next auto-rotate', async () => {
+    const d = createDom();
+    const instance = engine.api.createWallpaperEngine({
+      document: d.doc,
+      window: d.win,
+      resolveMediaUrl: item => item.mediaUrl,
+      resolvePosterUrl: item => item.posterUrl,
+    });
+    const find = (node, pred) => {
+      if (!node) return null;
+      if (pred(node)) return node;
+      for (const child of node.children || []) { const hit = find(child, pred); if (hit) return hit; }
+      return null;
+    };
+    const stillItem = { ...landscapeItem, id: 'wp_cccccccccccccccc', label: 'Still frame', mediaType: 'image', mimeType: 'image/png' };
+    await instance.applyState({
+      enabled: true, items: [stillItem], activeId: stillItem.id, layoutMode: 'cover',
+      autoRotateEnabled: true, autoRotateIntervalSec: 300, nextRotateAt: Date.now() + 60000
+    });
+    assert.equal(instance.showCinemaHud(true), true);
+    const hud = d.body.children.find(c => c.id === 'agy-wallpaper-cinema-hud');
+    assert.equal(hud.getAttribute('data-mode'), 'image');
+    const byClass = re => find(hud, n => re.test(String(n.className || '')));
+    assert.equal(byClass(/agy-wp-hud-time-cur/).textContent, '04:00', '240 s of the 300 s interval have passed');
+    assert.equal(byClass(/agy-wp-hud-time-dur/).textContent, '05:00');
+    assert.equal(byClass(/agy-wp-hud-seek\b/).value, '800');
+    assert.equal(byClass(/agy-wp-hud-progress/).getAttribute('title'), '距离下一张');
+
+    find(hud, n => n.getAttribute?.('data-action') === 'toggle-play').dispatchEvent({ type: 'click' });
+    assert.equal(byClass(/agy-wp-hud-time-dur/).textContent, '--:--', 'a paused rotation shows no countdown');
+    assert.equal(byClass(/agy-wp-hud-progress/).getAttribute('title'), '轮播已暂停');
+    instance.dispose();
+  });
+
+  test('HUD shuffle and layout buttons write autoRotateOrder / layoutMode; no ±30 buttons', async () => {
+    const { d, instance, controls } = engineWithVideo();
+    try {
+      await instance.applyState({ enabled: true, items: [landscapeItem], activeId: landscapeItem.id, layoutMode: 'auto', autoRotateOrder: 'sequential' });
+      assert.equal(instance.showCinemaHud(true), true);
+      const hud = d.body.children.find(c => c.id === 'agy-wallpaper-cinema-hud');
+      const find = (node, pred) => {
+        if (!node) return null;
+        if (pred(node)) return node;
+        for (const child of node.children || []) { const hit = find(child, pred); if (hit) return hit; }
+        return null;
+      };
+      const byAction = a => find(hud, n => n.getAttribute?.('data-action') === a);
+      assert.equal(byAction('seek-back-30'), null);
+      assert.equal(byAction('seek-fwd-30'), null);
+      assert.ok(byAction('seek-back-10') && byAction('seek-fwd-10'), '10 s steps stay');
+
+      const shuffle = byAction('toggle-shuffle');
+      assert.equal(shuffle.getAttribute('aria-pressed'), 'false');
+      shuffle.dispatchEvent({ type: 'click' });
+      assert.deepEqual(controls.at(-1), { autoRotateOrder: 'random' });
+      assert.equal(shuffle.getAttribute('aria-pressed'), 'true');
+      shuffle.dispatchEvent({ type: 'click' });
+      assert.deepEqual(controls.at(-1), { autoRotateOrder: 'sequential' });
+
+      const layoutBtn = mode => find(hud, n => n.getAttribute?.('data-layout') === mode);
+      assert.equal(layoutBtn('auto').getAttribute('aria-pressed'), 'true');
+      layoutBtn('triptych-sync').dispatchEvent({ type: 'click' });
+      assert.deepEqual(controls.at(-1), { layoutMode: 'triptych-sync' });
+      assert.equal(layoutBtn('triptych-sync').getAttribute('aria-pressed'), 'true');
+      assert.equal(layoutBtn('auto').getAttribute('aria-pressed'), 'false');
+      const writes = controls.length;
+      layoutBtn('triptych-sync').dispatchEvent({ type: 'click' });
+      assert.equal(controls.length, writes, 're-picking the current layout writes nothing');
+    } finally {
+      instance.dispose();
+    }
   });
 
   test('with the HUD open, bare Space / arrows act as a media remote on the live video', async () => {

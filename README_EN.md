@@ -84,9 +84,11 @@ Multi-panel layouts decode a single `<video>` and split it with a 60fps Canvas c
 
 ### 🎥 `Ctrl+Alt` cinema player
 
-Hold `Ctrl+Alt` to show the floating player, release to hide it. It's draggable and remembers its position. On image / GIF wallpapers it shows just the title, previous / next and the panel / peek / pin buttons.
+Hold `Ctrl+Alt` to show the floating player, release to hide it. It's draggable and remembers its position.
 
-- Seek, speed (0.5x – 2x), volume / mute.
+- Seek, speed (0.5x – 2x), `«` `»` back / forward 10 s, volume / mute.
+- 🔀 Shuffle is the playlist's In order / Shuffle setting, so ⏮ ⏭ and auto-rotate follow it; `Auto | 2-up | 3-up` switches the layout, same as Layout in the panel. Both are hidden in web mode.
+- Image / GIF wallpapers use the same layout: the bar is read-only and counts down to the next auto-rotate (empty when auto-rotate is off); play / pause is the global pause, freezing a GIF and holding auto-rotate.
 - While it's visible: `Space` play/pause, `←/→` seek 5 s (`Shift` for 30 s), `↑/↓` volume ±10%.
 - `Ctrl+Alt+P` pins the player; `Alt+V` toggles Peek, fading the UI to 12%; `Esc` restores.
 
