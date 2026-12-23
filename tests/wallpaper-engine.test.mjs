@@ -884,6 +884,8 @@ describe('cinema HUD and in-place fullscreen', () => {
       // Layout menu: the same 7 options as the panel's Layout select.
       const wrap = find(hud, n => /agy-wp-hud-layout\b/.test(String(n.className || '')) && !/-btn|-menu/.test(String(n.className || '')));
       const menuBtn = byAction('layout-menu');
+      const blocksDrag = () => Boolean(find(hud, n => n.getAttribute?.('role') === 'menu'));
+      assert.equal(blocksDrag(), false);
       const item = mode => find(hud, n => n.getAttribute?.('data-layout') === mode);
       assert.equal(menuBtn.getAttribute('title'), '布局：自动适配');
       const modes = ['auto', 'diptych-sync', 'triptych-sync', 'cover', 'contain', 'blur-wings', 'tile-x'];
@@ -892,7 +894,9 @@ describe('cinema HUD and in-place fullscreen', () => {
       assert.equal(wrap.getAttribute('data-open'), 'false');
       menuBtn.dispatchEvent({ type: 'click' });
       assert.equal(wrap.getAttribute('data-open'), 'true', 'the button opens the menu');
+      assert.equal(blocksDrag(), true);
       item('blur-wings').dispatchEvent({ type: 'click' });
+      assert.equal(blocksDrag(), false);
       assert.deepEqual(controls.at(-1), { layoutMode: 'blur-wings' });
       assert.equal(wrap.getAttribute('data-open'), 'false', 'picking closes the menu');
       assert.equal(item('blur-wings').getAttribute('aria-checked'), 'true');
